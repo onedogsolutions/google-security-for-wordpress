@@ -2,7 +2,9 @@
 
 ## Release state
 
-**`main` is at v2.31.1**, which closes the one edge v2.31.0 left open on the GF Stripe Payment Element: after a **failed** pre-check, GF Stripe's native re-post could carry a freshly minted token and be scored a second time instead of replaying the pre-check's refusal. The token field now has a companion, `gswp_gf_spent`, that names the token the click spent, and a non-pre-check request whose own token has no verdict replays a failed pre-check found under it. This is Phase 62 work. **Server-side behaviour verified on test.onedog.solutions:** `tests/manual/34` passed **33/33**, including §7b, through the real verifier and the real GF 3.1.3 / GF Stripe 6.0.3 pipeline. The same run against the v2.31.0 provider fails exactly the two edge assertions, which reproduces the bug. A logged-out render confirmed the companion field and the bootstrap's `recordSpent()` reach the page. **Still not met:** a browser, a real Stripe charge, and a real Google score. A testing ZIP `google-security-for-wordpress-2.31.1.zip` was built from this commit.
+**`main` is at v2.31.2**, which fixes every Transaction defense annotation for a completed payment being rejected by Google with HTTP 400 INVALID_ARGUMENT. Gravity Forms and Fluent Forms sent `eventType: "PAYMENT"` and WooCommerce sent `"PAYMENT_GIVEN"`, and neither is a `TransactionEventType`. All three now send `PAYMENT_CAPTURE`, and `annotate_assessment()` checks values against an allow-list, so an unknown value cannot 400 the call again. This is Phase 63 work. **Evidence:** `php -l` plus a stub harness, 15/15. It has **not** been run against Google or a live site.
+
+**v2.31.1 is the release before that**, which closes the one edge v2.31.0 left open on the GF Stripe Payment Element: after a **failed** pre-check, GF Stripe's native re-post could carry a freshly minted token and be scored a second time instead of replaying the pre-check's refusal. The token field now has a companion, `gswp_gf_spent`, that names the token the click spent, and a non-pre-check request whose own token has no verdict replays a failed pre-check found under it. This is Phase 62 work. **Server-side behaviour verified on test.onedog.solutions:** `tests/manual/34` passed **33/33**, including §7b, through the real verifier and the real GF 3.1.3 / GF Stripe 6.0.3 pipeline. The same run against the v2.31.0 provider fails exactly the two edge assertions, which reproduces the bug. A logged-out render confirmed the companion field and the bootstrap's `recordSpent()` reach the page. **Still not met:** a browser, a real Stripe charge, and a real Google score. A testing ZIP `google-security-for-wordpress-2.31.1.zip` was built from this commit.
 
 **v2.31.0 is the release before that**, which stops Gravity Forms and Fluent Forms refusing a real person over a low reCAPTCHA score on a form that takes no payment and creates no account (the entry is filed as spam instead), and fixes two Gravity Forms Stripe defects: the Payment Element's double validation re-scoring a spent token, and payment assessments that never carried transactionData. This is Phase 61 work. Unlike every release since 2.27, its server-side behaviour **has** been exercised on a live WordPress — the real verifier and the real Gravity Forms 3.1.3 / GF Stripe 6.0.3 pipeline on test.onedog.solutions, with only Google's HTTP response stubbed (`tests/manual/34`, 25/25). What has not met it is a browser, a real Google assessment, or the reporting site.
 
@@ -62,7 +64,38 @@ It was numbered Phase 49 on its branch, which collided with the already-released
 
 *(An earlier revision of this section claimed `main` had been stranded at v2.16.0 for thirteen releases and was missing the 2.17.0 checkout bypass fix. That was wrong. It was read from a remote-tracking ref that had not been fetched since the session began, so `origin/main` pointed at a long-superseded commit. `git push` reported the real one. Recorded rather than quietly deleted because the failure mode is worth keeping: **a stale `origin/*` ref reads exactly like a real branch, and a claim about repository state is only as current as the last fetch.** Fetch before asserting.)*
 
-## Current Phase: Phase 62 (replay a failed GF Stripe pre-check on the native re-post)
+## Current Phase: Phase 63 (valid TransactionEventType on payment annotations)
+
+### Phase 63 Modifications (v2.31.2)
+
+**The defect.** On staging.laseraesthetics.org, `gswp_log_tail` has filled with dozens of `Transaction defense annotation returned HTTP 400 (… Invalid value at 'transaction_event.event_type' … "PAYMENT")` lines since about Sept 2026. Every paid GF Stripe entry produced one. `on_payment_completed()` in the Gravity Forms provider passed `'PAYMENT'`, which is not a `TransactionEvent.TransactionEventType` value. Google rejects the whole request, so the `LEGITIMATE` verdict was lost along with the event. The positive half of the feedback loop has never reached Google from a form.
+
+**Audit of every call site**, checked against the `recaptchaenterprise` v1 discovery document fetched on 2026-11-11 (`GoogleCloudRecaptchaenterpriseV1TransactionEvent.eventType`):
+
+| Call site | Was | Now |
+|---|---|---|
+| GF `on_payment_completed()` | `PAYMENT` (invalid) | `PAYMENT_CAPTURE` |
+| GF `on_payment_refunded()` | `REFUND` | unchanged, valid |
+| FF `on_payment_status_change()`, `paid` | `PAYMENT` (invalid) | `PAYMENT_CAPTURE` |
+| FF `on_payment_status_change()`, refunded | `REFUND` | unchanged, valid |
+| WC `maybe_annotate()`, completed/processing | `PAYMENT_GIVEN` (invalid) | `PAYMENT_CAPTURE` |
+| WC `maybe_annotate()`, refunded | `REFUND` | unchanged, valid |
+| WC `maybe_annotate()`, cancelled/failed | `''` (no event) | unchanged |
+
+The WooCommerce `PAYMENT_GIVEN` has been wrong since Transaction defense was introduced (see the Phase entry that adds `class-gswp-transaction-defense.php`). Every completed or processing WooCommerce order has been 400ing in the same way. The Fluent Forms one is the same bug as Gravity Forms. Account Defender's `annotate()` uses `reasons`, not `transactionEvent`, and every reason it sends (`CORRECT_PASSWORD`, `INITIATED_TWO_FACTOR`, `PASSED_TWO_FACTOR`, `FAILED_TWO_FACTOR`) is in Google's `reasons` enum. It is untouched.
+
+**Guard.** `GSWP_Transaction_Defense` now carries `EVENT_TYPES` and `ANNOTATIONS`, both copied from the discovery document. In `annotate_assessment()`:
+- An unknown event type is **dropped from the body**, and one warning line is logged. The verdict is still sent, because the annotation is the part Google's model learns from and the event is only context.
+- An unknown annotation is logged once and **not sent**, because that request has nothing valid to send.
+
+**Changes:** `includes/class-gswp-transaction-defense.php` (allow-lists, guard, WC map), `includes/class-gswp-provider-gravity-forms.php` and `includes/class-gswp-provider-fluent-forms.php` (one string each), and the version bumped to 2.31.2 (plugin header, constant, `package.json`, `package-lock.json`). `readme.txt` no longer carries a stable tag or changelog since its rewrite in `576fb58`, so it is not bumped.
+
+**Evidence, stated plainly.**
+- `php -l` is clean on all touched files.
+- A stub harness loaded the real `class-gswp-transaction-defense.php`, read the event types from the provider sources and the WC map, and stubbed `wp_remote_post` to capture the body. It passed **15/15**. GF completion sends `PAYMENT_CAPTURE`. Every provider and WC event type is in the allow-list. `'PAYMENT'` passed directly still sends `annotation: LEGITIMATE`, with no `transactionEvent` and exactly one log line. An invalid annotation sends nothing.
+- **Not validated:** no request has gone to Google. **The check that settles it:** on staging.laseraesthetics.org, take a GF Stripe test-mode payment and confirm that no new `returned HTTP 400` line appears in `gswp_log_tail` and that the entry's `gswp_annotated` meta reads `LEGITIMATE`. Before 2.31.2 that meta was never written, because the annotation never succeeded. Clear or note the existing tail first so old lines are not mistaken for new ones.
+
+## Historical Phase: Phase 62 (replay a failed GF Stripe pre-check on the native re-post)
 
 ### Phase 62 Modifications (v2.31.1)
 

@@ -26,6 +26,44 @@ class GSWP_Transaction_Defense {
 	const META_ANNOTATED = '_gswp_annotated';
 
 	/**
+	 * Accepted TransactionEvent.TransactionEventType values.
+	 *
+	 * Copied from the recaptchaenterprise v1 discovery document (2026-11-11),
+	 * minus TRANSACTION_EVENT_TYPE_UNSPECIFIED. Google rejects the whole
+	 * annotation with HTTP 400 INVALID_ARGUMENT on any other value, so
+	 * annotate_assessment() drops an unknown event type rather than send it.
+	 *
+	 * @var string[]
+	 */
+	const EVENT_TYPES = array(
+		'MERCHANT_APPROVE',
+		'MERCHANT_DENY',
+		'MANUAL_REVIEW',
+		'AUTHORIZATION',
+		'AUTHORIZATION_DECLINE',
+		'PAYMENT_CAPTURE',
+		'PAYMENT_CAPTURE_DECLINE',
+		'CANCEL',
+		'CHARGEBACK_INQUIRY',
+		'CHARGEBACK_ALERT',
+		'FRAUD_NOTIFICATION',
+		'CHARGEBACK',
+		'CHARGEBACK_REPRESENTMENT',
+		'CHARGEBACK_REVERSE',
+		'REFUND_REQUEST',
+		'REFUND_DECLINE',
+		'REFUND',
+		'REFUND_REVERSE',
+	);
+
+	/**
+	 * Accepted AnnotateAssessmentRequest.Annotation values, same source.
+	 *
+	 * @var string[]
+	 */
+	const ANNOTATIONS = array( 'LEGITIMATE', 'FRAUDULENT', 'PASSWORD_CORRECT', 'PASSWORD_INCORRECT' );
+
+	/**
 	 * Constructor. Wires the annotation hooks. Inert unless WooCommerce is
 	 * active, an Enterprise key is configured, and the feature is enabled.
 	 */
@@ -99,8 +137,10 @@ class GSWP_Transaction_Defense {
 	public function maybe_annotate( $order_id, $old_status, $new_status, $order ) {
 		$map = array(
 			// A fulfilled order is a strong legitimate signal.
-			'completed'  => array( 'LEGITIMATE', 'PAYMENT_GIVEN' ),
-			'processing' => array( 'LEGITIMATE', 'PAYMENT_GIVEN' ),
+			// PAYMENT_CAPTURE: 'PAYMENT_GIVEN' (pre-2.31.2) is not a Google enum value
+			// and made every one of these annotations a 400.
+			'completed'  => array( 'LEGITIMATE', 'PAYMENT_CAPTURE' ),
+			'processing' => array( 'LEGITIMATE', 'PAYMENT_CAPTURE' ),
 			// Reversed or abandoned orders are treated as fraudulent signal.
 			'refunded'   => array( 'FRAUDULENT', 'REFUND' ),
 			'cancelled'  => array( 'FRAUDULENT', '' ),
@@ -160,7 +200,19 @@ class GSWP_Transaction_Defense {
 			return false;
 		}
 
+		if ( ! in_array( $annotation, self::ANNOTATIONS, true ) ) {
+			self::log_static( 'Transaction defense annotation skipped: "' . $annotation . '" is not a valid reCAPTCHA annotation.' );
+			return false;
+		}
+
 		$body = array( 'annotation' => $annotation );
+
+		// An unknown event type would 400 the whole call and lose the
+		// annotation with it. Send the verdict without the event instead.
+		if ( '' !== $event_type && ! in_array( $event_type, self::EVENT_TYPES, true ) ) {
+			self::log_static( 'Transaction defense annotation sent without transactionEvent: "' . $event_type . '" is not a valid TransactionEventType.' );
+			$event_type = '';
+		}
 
 		if ( '' !== $event_type ) {
 			$body['transactionEvent'] = array(
