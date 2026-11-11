@@ -1988,7 +1988,7 @@ class GSWP_Provider_Gravity_Forms implements GSWP_Form_Provider {
 	 * @param array $action Payment action data.
 	 */
 	public function on_payment_completed( $entry, $action ) {
-		$this->annotate( $entry, 'LEGITIMATE', 'PAYMENT' );
+		$this->annotate( $entry, 'LEGITIMATE', 'PAYMENT_CAPTURE' );
 	}
 
 	/**

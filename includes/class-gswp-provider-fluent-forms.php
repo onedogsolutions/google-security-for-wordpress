@@ -2358,7 +2358,7 @@ class GSWP_Provider_Fluent_Forms implements GSWP_Form_Provider {
 		$status = strtolower( (string) $new_status );
 
 		if ( 'paid' === $status ) {
-			$this->annotate( $submission, 'LEGITIMATE', 'PAYMENT' );
+			$this->annotate( $submission, 'LEGITIMATE', 'PAYMENT_CAPTURE' );
 
 			return;
 		}
