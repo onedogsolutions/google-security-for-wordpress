@@ -148,11 +148,16 @@ class GSWP_Rest_Api {
 			'threshold_ff_register'  => get_option( 'gswp_threshold_ff_register', '0.5' ),
 			'threshold_ff_account_update' => get_option( 'gswp_threshold_ff_account_update', '0.5' ),
 			'threshold_ff_password'  => get_option( 'gswp_threshold_ff_password', '0.5' ),
+			// Contact Form 7. Core CF7 creates no account and changes no
+			// password, so it has one non-payment dial; payment forms share
+			// the checkout threshold.
+			'threshold_cf7_submit'   => get_option( 'gswp_threshold_cf7_submit', '0.5' ),
 			'conflict_mode'          => get_option( 'gswp_conflict_mode', 'off' ),
 			'form_providers_enabled' => GSWP_Form_Provider_Registry::enabled() ? '1' : '0',
 			'form_providers'         => GSWP_Form_Provider_Registry::audit_all(),
 			'gf_internal_forms'      => array_map( 'intval', (array) get_option( 'gswp_gf_internal_forms', array() ) ),
 			'ff_internal_forms'      => array_map( 'intval', (array) get_option( 'gswp_ff_internal_forms', array() ) ),
+			'cf7_internal_forms'     => array_map( 'intval', (array) get_option( 'gswp_cf7_internal_forms', array() ) ),
 			// Two-factor authentication.
 			'tfa_enabled'            => get_option( 'gswp_2fa_enabled', '1' ),
 			'tfa_enforced_roles'     => array_values( (array) get_option( 'gswp_2fa_enforced_roles', array() ) ),
@@ -949,6 +954,7 @@ class GSWP_Rest_Api {
 			'threshold_ff_register',
 			'threshold_ff_account_update',
 			'threshold_ff_password',
+			'threshold_cf7_submit',
 		);
 		foreach ( $thresholds as $threshold ) {
 			if ( isset( $params[ $threshold ] ) ) {
@@ -1043,6 +1049,7 @@ class GSWP_Rest_Api {
 		foreach ( array(
 			'gf_internal_forms' => 'gswp_gf_internal_forms',
 			'ff_internal_forms' => 'gswp_ff_internal_forms',
+			'cf7_internal_forms' => 'gswp_cf7_internal_forms',
 		) as $param => $option ) {
 			if ( ! isset( $params[ $param ] ) || ! is_array( $params[ $param ] ) ) {
 				continue;

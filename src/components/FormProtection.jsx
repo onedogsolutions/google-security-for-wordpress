@@ -43,7 +43,13 @@ function nativeLabel( state ) {
  * @return {string} Option prefix.
  */
 function prefixFor( providerId ) {
-	return providerId === 'fluent-forms' ? 'ff' : 'gf';
+	if ( providerId === 'fluent-forms' ) {
+		return 'ff';
+	}
+	if ( providerId === 'contact-form-7' ) {
+		return 'cf7';
+	}
+	return 'gf';
 }
 
 /**
@@ -76,6 +82,28 @@ function sensitiveLabel( form ) {
 	}
 
 	return labels.length ? labels.join( ' + ' ) : '\u2014';
+}
+
+/**
+ * What happens when a submission arrives without a token.
+ *
+ * CF7 has no admit-and-flag channel: a missing token on a form we inject into
+ * is filed as spam, not admitted unscored.
+ *
+ * @param {Object} form     Form row from the coverage audit.
+ * @param {Object} provider Provider the row belongs to.
+ * @return {string} Human-readable missing-token policy.
+ */
+function missingTokenLabel( form, provider ) {
+	if ( form.enforcement === 'reject' ) {
+		return __( 'reject', 'google-security-for-wordpress' );
+	}
+
+	if ( provider.id === 'contact-form-7' ) {
+		return __( 'file as spam', 'google-security-for-wordpress' );
+	}
+
+	return __( 'allow + flag', 'google-security-for-wordpress' );
 }
 
 /**
@@ -188,7 +216,7 @@ export default function FormProtection( { settings, onChange } ) {
 					</h2>
 					<p className="mt-1 text-sm leading-6 text-gray-600">
 						{ __(
-							'No supported form plugins are active. When Gravity Forms or Fluent Forms is installed, this panel lets this plugin score its forms.',
+							'No supported form plugins are active. When Gravity Forms, Fluent Forms or Contact Form 7 is installed, this panel lets this plugin score its forms.',
 							'google-security-for-wordpress'
 						) }
 					</p>
@@ -338,32 +366,41 @@ export default function FormProtection( { settings, onChange } ) {
 													'google-security-for-wordpress'
 												),
 											},
-											{
-												key: `threshold_${ prefix }_register`,
-												label: __(
-													'Creates an account',
-													'google-security-for-wordpress'
-												),
-											},
-											{
-												key: `threshold_${ prefix }_account_update`,
-												label: __(
-													'Updates an account',
-													'google-security-for-wordpress'
-												),
-											},
-											// The password dial has existed as an option since
-											// 2.22.0 but was never rendered, so the one class of
-											// form most worth tuning — the step an account
-											// takeover performs to lock the owner out — could
-											// only be reached through the database.
-											{
-												key: `threshold_${ prefix }_password`,
-												label: __(
-													'Changes a password',
-													'google-security-for-wordpress'
-												),
-											},
+											// Core Contact Form 7 creates no account and
+											// changes no password, so it has no dials for
+											// those classes — rendering them would show
+											// controls with nothing under them.
+											...( provider.id !==
+											'contact-form-7'
+												? [
+														{
+															key: `threshold_${ prefix }_register`,
+															label: __(
+																'Creates an account',
+																'google-security-for-wordpress'
+															),
+														},
+														{
+															key: `threshold_${ prefix }_account_update`,
+															label: __(
+																'Updates an account',
+																'google-security-for-wordpress'
+															),
+														},
+														// The password dial has existed as an option since
+														// 2.22.0 but was never rendered, so the one class of
+														// form most worth tuning — the step an account
+														// takeover performs to lock the owner out — could
+														// only be reached through the database.
+														{
+															key: `threshold_${ prefix }_password`,
+															label: __(
+																'Changes a password',
+																'google-security-for-wordpress'
+															),
+														},
+												  ]
+												: [] ),
 											// Not prefixed per provider: unlike the dials above,
 											// this is one option shared with WooCommerce Checkout
 											// (see the hasPaymentForm note above). Shown only when
@@ -479,6 +516,37 @@ export default function FormProtection( { settings, onChange } ) {
 												<tr key={ form.id }>
 													<td className="py-2 pr-4 text-gray-900">
 														{ form.title }
+														{ provider.id ===
+															'contact-form-7' &&
+															( form.subscribers_only ||
+																form.demo_mode ||
+																form.has_legacy_recaptcha_tag ) && (
+																<span className="block text-gray-400">
+																	{ [
+																		form.subscribers_only &&
+																			__(
+																				'subscribers only',
+																				'google-security-for-wordpress'
+																			),
+																		form.demo_mode &&
+																			__(
+																				'demo mode',
+																				'google-security-for-wordpress'
+																			),
+																		form.has_legacy_recaptcha_tag &&
+																			__(
+																				'legacy [recaptcha] tag',
+																				'google-security-for-wordpress'
+																			),
+																	]
+																		.filter(
+																			Boolean
+																		)
+																		.join(
+																			' · '
+																		) }
+																</span>
+															) }
 													</td>
 													<td className="py-2 pr-4">
 														{ ! form.eligible && (
@@ -527,16 +595,10 @@ export default function FormProtection( { settings, onChange } ) {
 														) }
 													</td>
 													<td className="py-2 pr-4 text-gray-600">
-														{ form.enforcement ===
-														'reject'
-															? __(
-																	'reject',
-																	'google-security-for-wordpress'
-															  )
-															: __(
-																	'allow + flag',
-																	'google-security-for-wordpress'
-															  ) }
+														{ missingTokenLabel(
+															form,
+															provider
+														) }
 													</td>
 													<td className="py-2 pr-4 text-gray-600">
 														{ form.action ? (
@@ -652,6 +714,15 @@ export default function FormProtection( { settings, onChange } ) {
 									<p className="mt-2 text-xs leading-5 text-gray-500">
 										{ __(
 											'Fluent Forms payments are scored and reported to Google, but a high-risk payment is not blocked here even when blocking is switched on elsewhere. Whether Fluent Forms authorises the card in the browser before the submission reaches this plugin has not been confirmed on a live install, and if it does, blocking would stop the order without releasing the hold on the customer’s card. The risk score is still recorded, and the outcome is still reported back to Google when the payment completes or is refunded.',
+											'google-security-for-wordpress'
+										) }
+									</p>
+								) }
+							{ provider.id === 'contact-form-7' &&
+								isOn( provider ) && (
+									<p className="mt-2 text-xs leading-5 text-gray-500">
+										{ __(
+											'Contact Form 7 has no silent Spam folder: a submission filed as spam shows the visitor CF7’s spam message, and the cause is recorded in this plugin’s log (and in Flamingo, if installed). A Stripe payment is scored before the PaymentIntent is created, so a refused payment never authorises a card; a payment already captured in the browser is always admitted. A subscribers-only form submitted by a signed-in user bypasses CF7’s spam checks entirely, so this plugin does not score it either.',
 											'google-security-for-wordpress'
 										) }
 									</p>

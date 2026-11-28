@@ -250,6 +250,43 @@ class GSWP_Foreign_Recaptcha {
 			}
 		}
 
+		// Contact Form 7 stores its reCAPTCHA keys nested inside the single
+		// `wpcf7` option (recaptcha => [sitekey => secret]), which the LIKE
+		// scan above never matches by name and the value walk cannot read:
+		// the site key is an array KEY, not a value. Read it through CF7's
+		// own API instead of guessing at the serialized shape. VERIFIED
+		// against modules/recaptcha/service.php: get_sitekey() returns the
+		// first key of that array, or the WPCF7_RECAPTCHA_SITEKEY constant
+		// when both global constants are defined. class_exists() is the
+		// activity check — the class only loads while CF7 is active.
+		if ( class_exists( 'WPCF7' ) && method_exists( 'WPCF7', 'get_option' ) ) {
+			$cf7_recaptcha = WPCF7::get_option( 'recaptcha' );
+
+			if ( is_array( $cf7_recaptcha ) ) {
+				foreach ( array_keys( $cf7_recaptcha ) as $cf7_sitekey ) {
+					if ( ! self::looks_like_site_key( $cf7_sitekey ) ) {
+						continue;
+					}
+
+					$found[] = array(
+						'plugin'  => 'Contact Form 7',
+						'option'  => 'wpcf7',
+						'setting' => 'recaptcha',
+						'key'     => (string) $cf7_sitekey,
+					);
+				}
+			}
+		}
+
+		if ( defined( 'WPCF7_RECAPTCHA_SITEKEY' ) && self::looks_like_site_key( WPCF7_RECAPTCHA_SITEKEY ) ) {
+			$found[] = array(
+				'plugin'  => 'Contact Form 7',
+				'option'  => 'WPCF7_RECAPTCHA_SITEKEY',
+				'setting' => '',
+				'key'     => WPCF7_RECAPTCHA_SITEKEY,
+			);
+		}
+
 		// Collapse duplicates: one plugin storing the same key under several
 		// setting names is one finding, not three.
 		$unique = array();
