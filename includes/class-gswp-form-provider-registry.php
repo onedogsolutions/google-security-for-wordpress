@@ -57,6 +57,7 @@ class GSWP_Form_Provider_Registry {
 	public static function init( GSWP_Verifier $verifier ) {
 		self::register( new GSWP_Provider_Gravity_Forms() );
 		self::register( new GSWP_Provider_Fluent_Forms() );
+		self::register( new GSWP_Provider_Contact_Form_7() );
 
 		self::maybe_migrate();
 
@@ -245,6 +246,12 @@ class GSWP_Form_Provider_Registry {
 			// (tests/manual chunks 20-26) has not been run against a live
 			// install. Flip this once it has.
 			'fluent-forms',
+			// First release. Same rule as Fluent Forms: a new provider's
+			// bindings are necessarily less verified, and the failure mode of
+			// getting one wrong is every payment form on the site failing
+			// closed. Flip this once clean coverage reports from real
+			// installs justify it (tests/manual chunk 35).
+			'contact-form-7',
 		);
 
 		/**
@@ -334,6 +341,16 @@ class GSWP_Form_Provider_Registry {
 			// as "not eligible" would leave the operator chasing the wrong thing.
 			if ( method_exists( $provider, 'form_is_internal' ) ) {
 				$row['internal'] = $provider->form_is_internal( $form_id );
+			}
+
+			// Provider-specific coverage flags (e.g. Contact Form 7's
+			// subscribers_only / demo_mode / native reCAPTCHA state). Merged
+			// rather than nested so the report stays one flat row per form.
+			if ( method_exists( $provider, 'audit_notes' ) ) {
+				$notes = $provider->audit_notes( $form_id );
+				if ( is_array( $notes ) ) {
+					$row = array_merge( $row, $notes );
+				}
 			}
 
 			$result['forms'][] = $row;

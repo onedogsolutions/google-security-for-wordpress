@@ -21,7 +21,7 @@ Designed specifically for agencies, developers, and high-traffic WordPress sites
   * Password Reset / Lost Password
   * Native WordPress Comments
   * WooCommerce Checkout & Account Forms
-  * Compatibility hooks for popular form builders (Gravity Forms, Fluent Forms, WPForms)
+  * Compatibility hooks for popular form builders (Gravity Forms, Fluent Forms, Contact Form 7, WPForms)
 
 ### 2. Google Identity & Multi-Factor Authentication
 * **Google Authenticator (TOTP):** Enforce time-based one-time password (TOTP) two-factor authentication for Administrators and Editors to eliminate account takeovers.

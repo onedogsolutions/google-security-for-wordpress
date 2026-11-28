@@ -600,6 +600,9 @@ class GSWP_Recaptcha_Loader {
 	 * the DOM, and — since 2.22.1 — immediately after any submission that spent
 	 * one. Covers WooCommerce checkout fragment replacement and AJAX login
 	 * popups, and intercepts standard login/register submits as a last resort.
+	 * Since the Contact Form 7 provider it also vetoes a CF7 submit carrying a
+	 * stale token (CF7 serializes its FormData synchronously, so an async
+	 * refresh cannot land in time) and re-mints after CF7's own form resets.
 	 *
 	 * INVARIANT: a token field is never observably empty once it has been
 	 * populated. Tokens are replaced in place (the new value is assigned only
@@ -853,10 +856,38 @@ class GSWP_Recaptcha_Loader {
 				//    returns DUPE, which surfaces to the visitor as "Anti-spam
 				//    verification expired" no matter what they type. Before
 				//    2.22.1 the only recovery was the 100-second interval.
+				// Contact Form 7 builds its FormData synchronously in a
+				// bubble-phase submit listener and POSTs it to its REST
+				// feedback endpoint, so a token that went stale while the tab
+				// was hidden would be serialized before any async refresh
+				// could land. Veto in the capture phase, mint a fresh token,
+				// then re-dispatch the submit so CF7's handler serializes the
+				// new value. The re-dispatched event carries a freshly stamped
+				// token, so it passes straight through. Same failure throttle
+				// as the WooCommerce veto below: a reCAPTCHA outage degrades
+				// to the stale token going to the server, never a spin and
+				// never a dead button.
+				var cf7VetoBlockedUntil = 0;
+
 				document.addEventListener('submit', function(e) {
 					var form = e.target;
 					var input = tokenFieldIn(form);
 					if (!input) {
+						return;
+					}
+
+					if (form.matches && form.matches('form.wpcf7-form') && api()
+						&& (!input.value || isStale(input))
+						&& Date.now() > cf7VetoBlockedUntil) {
+						e.preventDefault();
+						e.stopPropagation();
+						var cf7Resubmit = function() {
+							form.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }));
+						};
+						fetchToken(input).then(cf7Resubmit, function() {
+							cf7VetoBlockedUntil = Date.now() + 15000;
+							cf7Resubmit();
+						});
 						return;
 					}
 
@@ -900,6 +931,22 @@ class GSWP_Recaptcha_Loader {
 
 					replaceAfterSubmit(tokenFieldIn(control.closest('form')));
 				}, true);
+
+				// Contact Form 7 resets the form after a successful send and
+				// after a refill, which blanks the hidden token field back to
+				// its empty default value. Its own DOM events bubble to
+				// document around those resets (wpcf7submit fires for every
+				// completed submission, wpcf7reset after a refill), so re-mint
+				// there instead of leaving the field empty until the next
+				// 100-second interval. fetchToken() assigns only when the new
+				// token resolves, so the value lands after the synchronous
+				// form.reset() that follows wpcf7submit on a successful send.
+				document.addEventListener('wpcf7submit', function(e) {
+					replaceToken(tokenFieldIn(e.target));
+				});
+				document.addEventListener('wpcf7reset', function(e) {
+					replaceToken(tokenFieldIn(e.target));
+				});
 
 				// Progressive enhancement: when jQuery is present, also hook
 				// WooCommerce's jQuery-only checkout events for immediate
