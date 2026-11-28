@@ -287,6 +287,10 @@ class GSWP_Foreign_Recaptcha {
 			);
 		}
 
+		foreach ( self::discover_ws_form() as $record ) {
+			$found[] = $record;
+		}
+
 		// Collapse duplicates: one plugin storing the same key under several
 		// setting names is one finding, not three.
 		$unique = array();
@@ -304,6 +308,91 @@ class GSWP_Foreign_Recaptcha {
 		set_transient( self::SCAN_TRANSIENT, $records, self::SCAN_TTL );
 
 		return $records;
+	}
+
+	/**
+	 * WS Form's own reCAPTCHA keys.
+	 *
+	 * A dedicated reader for the same reason CF7 has one: WS Form keeps every
+	 * setting in the single `ws_form` option, whose name matches none of the
+	 * LIKE patterns above, and its per-form keys are not in wp_options at all
+	 * — they live in the isolated wsf_form_meta table.
+	 *
+	 * VERIFIED against WS Form PRO 1.12.3: the global settings are
+	 * WS_Form_Common::option_get('recaptcha_site_key' / 'recaptcha_secret_key'
+	 * / 'recaptcha_recaptcha_type'), and the recaptcha field type's `basic`
+	 * fieldset declares meta_keys recaptcha_site_key, recaptcha_secret_key,
+	 * recaptcha_recaptcha_type, recaptcha_action — so a form can override the
+	 * global key per field.
+	 *
+	 * Only site keys are reported. A secret never reaches a browser, so it
+	 * indicates no front-end loader and would be noise.
+	 *
+	 * @return array<int,array>
+	 */
+	private static function discover_ws_form() {
+		$found = array();
+
+		if ( ! defined( 'WS_FORM_VERSION' ) || ! method_exists( 'WS_Form_Common', 'option_get' ) ) {
+			return $found;
+		}
+
+		$global = WS_Form_Common::option_get( 'recaptcha_site_key', '' );
+		if ( self::looks_like_site_key( $global ) ) {
+			$found[] = array(
+				'plugin'  => 'WS Form',
+				'option'  => 'ws_form',
+				'setting' => 'recaptcha_site_key',
+				'key'     => (string) $global,
+			);
+		}
+
+		// Per-field overrides. Published forms only: an unpublished form
+		// renders for nobody, so its key drives no loader.
+		if ( ! function_exists( 'wsf_form_get_all' ) || ! function_exists( 'wsf_form_get_object' ) || ! method_exists( 'WS_Form_Common', 'get_fields_from_form' ) ) {
+			return $found;
+		}
+
+		foreach ( (array) wsf_form_get_all( true ) as $form ) {
+			$form_id = is_object( $form ) && isset( $form->id ) ? (int) $form->id : ( is_array( $form ) && isset( $form['id'] ) ? (int) $form['id'] : 0 );
+			if ( ! $form_id ) {
+				continue;
+			}
+
+			try {
+				$object = wsf_form_get_object( $form_id );
+			} catch ( Exception $e ) {
+				continue;
+			}
+
+			if ( ! is_object( $object ) ) {
+				continue;
+			}
+
+			// $no_cache = true: get_fields_from_form() caches into a
+			// form-agnostic static that is never reset, so without it every
+			// form after the first would be read as the first one.
+			foreach ( (array) WS_Form_Common::get_fields_from_form( $object, true ) as $field ) {
+				$type = is_object( $field ) && isset( $field->type ) ? $field->type : '';
+				if ( 'recaptcha' !== $type || ! isset( $field->meta->recaptcha_site_key ) ) {
+					continue;
+				}
+
+				$key = $field->meta->recaptcha_site_key;
+				if ( ! self::looks_like_site_key( $key ) ) {
+					continue;
+				}
+
+				$found[] = array(
+					'plugin'  => 'WS Form',
+					'option'  => 'wsf_form_meta (form ' . $form_id . ')',
+					'setting' => 'recaptcha_site_key',
+					'key'     => (string) $key,
+				);
+			}
+		}
+
+		return $found;
 	}
 
 	/**

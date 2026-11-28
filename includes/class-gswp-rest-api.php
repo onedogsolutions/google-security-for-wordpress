@@ -152,12 +152,25 @@ class GSWP_Rest_Api {
 			// password, so it has one non-payment dial; payment forms share
 			// the checkout threshold.
 			'threshold_cf7_submit'   => get_option( 'gswp_threshold_cf7_submit', '0.5' ),
+			// WS Form, per class of form. Its own set for the same reason Fluent
+			// Forms has one. Payment forms share threshold_checkout.
+			//
+			// The account dials exist ahead of the bindings: the User Management
+			// add-on was not available for source inspection, so account
+			// classification ships filter-only (see GSWP_Provider_WS_Form).
+			// Exposing the dials now means a site that supplies the filter does
+			// not also need a code change to tune them.
+			'threshold_wsf_submit'   => get_option( 'gswp_threshold_wsf_submit', '0.5' ),
+			'threshold_wsf_register' => get_option( 'gswp_threshold_wsf_register', '0.5' ),
+			'threshold_wsf_account_update' => get_option( 'gswp_threshold_wsf_account_update', '0.5' ),
+			'threshold_wsf_password' => get_option( 'gswp_threshold_wsf_password', '0.5' ),
 			'conflict_mode'          => get_option( 'gswp_conflict_mode', 'off' ),
 			'form_providers_enabled' => GSWP_Form_Provider_Registry::enabled() ? '1' : '0',
 			'form_providers'         => GSWP_Form_Provider_Registry::audit_all(),
 			'gf_internal_forms'      => array_map( 'intval', (array) get_option( 'gswp_gf_internal_forms', array() ) ),
 			'ff_internal_forms'      => array_map( 'intval', (array) get_option( 'gswp_ff_internal_forms', array() ) ),
 			'cf7_internal_forms'     => array_map( 'intval', (array) get_option( 'gswp_cf7_internal_forms', array() ) ),
+			'wsf_internal_forms'     => array_map( 'intval', (array) get_option( 'gswp_wsf_internal_forms', array() ) ),
 			// Two-factor authentication.
 			'tfa_enabled'            => get_option( 'gswp_2fa_enabled', '1' ),
 			'tfa_enforced_roles'     => array_values( (array) get_option( 'gswp_2fa_enforced_roles', array() ) ),
@@ -955,6 +968,10 @@ class GSWP_Rest_Api {
 			'threshold_ff_account_update',
 			'threshold_ff_password',
 			'threshold_cf7_submit',
+			'threshold_wsf_submit',
+			'threshold_wsf_register',
+			'threshold_wsf_account_update',
+			'threshold_wsf_password',
 		);
 		foreach ( $thresholds as $threshold ) {
 			if ( isset( $params[ $threshold ] ) ) {
@@ -1050,6 +1067,7 @@ class GSWP_Rest_Api {
 			'gf_internal_forms' => 'gswp_gf_internal_forms',
 			'ff_internal_forms' => 'gswp_ff_internal_forms',
 			'cf7_internal_forms' => 'gswp_cf7_internal_forms',
+			'wsf_internal_forms' => 'gswp_wsf_internal_forms',
 		) as $param => $option ) {
 			if ( ! isset( $params[ $param ] ) || ! is_array( $params[ $param ] ) ) {
 				continue;

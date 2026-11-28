@@ -29,7 +29,9 @@ function Toggle( { label, enabled, onToggle } ) {
 
 export default function TransactionDefense( { settings, onChange } ) {
 	// Transaction defense is Enterprise-only. It applies to WooCommerce
-	// checkouts and to Gravity Forms payment submissions.
+	// checkouts and to payment submissions from every form provider that
+	// reports a payment feed or payment action (Gravity Forms, Fluent Forms,
+	// Contact Form 7 with Stripe, WS Form with a payment add-on).
 	const isEnterprise = settings.key_type === 'enterprise';
 	const defenseOn =
 		settings.txn_defense === '1' || settings.txn_defense === true;
@@ -47,7 +49,7 @@ export default function TransactionDefense( { settings, onChange } ) {
 				</h2>
 				<p className="mt-1 text-sm leading-6 text-gray-600">
 					{ __(
-						'reCAPTCHA Enterprise Fraud Prevention scores payments against carding, stolen instruments, and account takeover. The plugin sends the billing address, amount, line items, and payment method with each assessment, then annotates the outcome so Google’s model keeps learning. Applies to WooCommerce checkouts and, when Form Protection is on, to Gravity Forms payment submissions — WooCommerce is not required.',
+						'reCAPTCHA Enterprise Fraud Prevention scores payments against carding, stolen instruments, and account takeover. The plugin sends the billing address, amount, line items, and payment method with each assessment, then annotates the outcome so Google’s model keeps learning. Applies to WooCommerce checkouts and, when Form Protection is on, to payment forms in the form plugins listed there — WooCommerce is not required.',
 						'google-security-for-wordpress'
 					) }
 				</p>
@@ -76,7 +78,7 @@ export default function TransactionDefense( { settings, onChange } ) {
 								</h3>
 								<p className="mt-1 text-sm text-gray-500">
 									{ __(
-										'Include payment transaction data in payment assessments and annotate the outcome. For WooCommerce this needs the checkout protection above enabled; for Gravity Forms it needs Form Protection on, and applies to forms with a payment feed.',
+										'Include payment transaction data in payment assessments and annotate the outcome. For WooCommerce this needs the checkout protection above enabled; for a form plugin it needs Form Protection on, and applies to the forms the coverage table marks as taking payment.',
 										'google-security-for-wordpress'
 									) }
 								</p>

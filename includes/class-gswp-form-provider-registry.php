@@ -58,6 +58,7 @@ class GSWP_Form_Provider_Registry {
 		self::register( new GSWP_Provider_Gravity_Forms() );
 		self::register( new GSWP_Provider_Fluent_Forms() );
 		self::register( new GSWP_Provider_Contact_Form_7() );
+		self::register( new GSWP_Provider_WS_Form() );
 
 		self::maybe_migrate();
 
@@ -252,6 +253,13 @@ class GSWP_Form_Provider_Registry {
 			// closed. Flip this once clean coverage reports from real
 			// installs justify it (tests/manual chunk 35).
 			'contact-form-7',
+			// First release (2.33.0). Same rule again, and more strongly: WS Form
+			// runs its payment actions on a second pass that reuses the same
+			// submit hash, and its User Management add-on was not available for
+			// source inspection, so account forms are classified by filter only.
+			// Flip this once tests/manual chunk 36 reports clean coverage from
+			// real installs.
+			'ws-form',
 		);
 
 		/**
