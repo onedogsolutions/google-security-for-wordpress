@@ -49,6 +49,9 @@ function prefixFor( providerId ) {
 	if ( providerId === 'contact-form-7' ) {
 		return 'cf7';
 	}
+	if ( providerId === 'ws-form' ) {
+		return 'wsf';
+	}
 	return 'gf';
 }
 
@@ -87,8 +90,8 @@ function sensitiveLabel( form ) {
 /**
  * What happens when a submission arrives without a token.
  *
- * CF7 has no admit-and-flag channel: a missing token on a form we inject into
- * is filed as spam, not admitted unscored.
+ * CF7 and WS Form have no admit-and-flag channel: a missing token on a form
+ * we inject into is filed as spam, not admitted unscored.
  *
  * @param {Object} form     Form row from the coverage audit.
  * @param {Object} provider Provider the row belongs to.
@@ -99,7 +102,7 @@ function missingTokenLabel( form, provider ) {
 		return __( 'reject', 'google-security-for-wordpress' );
 	}
 
-	if ( provider.id === 'contact-form-7' ) {
+	if ( provider.id === 'contact-form-7' || provider.id === 'ws-form' ) {
 		return __( 'file as spam', 'google-security-for-wordpress' );
 	}
 
@@ -216,7 +219,7 @@ export default function FormProtection( { settings, onChange } ) {
 					</h2>
 					<p className="mt-1 text-sm leading-6 text-gray-600">
 						{ __(
-							'No supported form plugins are active. When Gravity Forms, Fluent Forms or Contact Form 7 is installed, this panel lets this plugin score its forms.',
+							'No supported form plugins are active. When Gravity Forms, Fluent Forms, Contact Form 7 or WS Form is installed, this panel lets this plugin score its forms.',
 							'google-security-for-wordpress'
 						) }
 					</p>
@@ -723,6 +726,34 @@ export default function FormProtection( { settings, onChange } ) {
 									<p className="mt-2 text-xs leading-5 text-gray-500">
 										{ __(
 											'Contact Form 7 has no silent Spam folder: a submission filed as spam shows the visitor CF7’s spam message, and the cause is recorded in this plugin’s log (and in Flamingo, if installed). A Stripe payment is scored before the PaymentIntent is created, so a refused payment never authorises a card; a payment already captured in the browser is always admitted. A subscribers-only form submitted by a signed-in user bypasses CF7’s spam checks entirely, so this plugin does not score it either.',
+											'google-security-for-wordpress'
+										) }
+									</p>
+								) }
+							{ provider.id === 'ws-form' && isOn( provider ) && (
+								<>
+									<p className="mt-2 text-xs leading-5 text-gray-500">
+										{ __(
+											'WS Form has a real Spam folder, so a low-scoring ordinary submission is accepted and filed there with the score recorded in a system note — the visitor sees the normal success message and is not turned away. Save & Continue is never blocked, whatever the score, because it is a partial draft rather than a submission.',
+											'google-security-for-wordpress'
+										) }
+									</p>
+									<p className="mt-2 text-xs leading-5 text-gray-500">
+										{ __(
+											'The account dials above are ready, but which WS Form forms create or update an account is currently worked out from the fields on the form rather than from the User Management add-on’s own settings, which were not available to inspect. A profile-update form built by that add-on may therefore be scored as an ordinary submission instead of a strict one. Check the “Sensitive” column against what each form actually does.',
+											'google-security-for-wordpress'
+										) }
+									</p>
+								</>
+							) }
+							{ provider.id === 'ws-form' &&
+								isOn( provider ) &&
+								( provider.forms || [] ).some(
+									( form ) => form.payment
+								) && (
+									<p className="mt-2 text-xs leading-5 text-gray-500">
+										{ __(
+											'WS Form’s Stripe add-on confirms the card in the browser and then re-submits the form to run the payment actions. The refusal is applied on the first pass, before the card is confirmed, so a refused payment never authorises a card; a payment already captured in the browser is always admitted, and its outcome is reported back to Google.',
 											'google-security-for-wordpress'
 										) }
 									</p>

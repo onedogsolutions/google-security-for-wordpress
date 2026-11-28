@@ -33,6 +33,16 @@
  *               loaders on every front-end page. Destructive by design and
  *               opt-in only: the other plugin's forms may stop working.
  *
+ * LIMIT OF THE MECHANISM: this filters `script_loader_tag`, so it can only see
+ * loaders WordPress enqueued. WS Form does not enqueue its reCAPTCHA —
+ * captcha.js L32-47 appends the tag with jQuery at runtime — so 'site' mode
+ * cannot suppress it, and no handle added to $handles below would change that.
+ * Coexistence with WS Form rests instead on WS Form's own guard: it injects
+ * only `if(!window['grecaptcha'] && !$('#wsf-recaptcha-script-body').length)`,
+ * so when this plugin's loader has already defined grecaptcha, WS Form reuses
+ * it and calls its onload directly (L49). GSWP_Foreign_Recaptcha reports the
+ * stored WS Form key so the operator can retire it at the source.
+ *
  * @package Google_Security_For_WordPress
  */
 

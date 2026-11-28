@@ -1002,6 +1002,23 @@ class GSWP_Recaptcha_Loader {
 				}
 			}
 
+			// Public surface for provider scripts that need to mint on their own
+			// schedule. WS Form builds its FormData synchronously inside
+			// form_post(), so its coordinator must be able to ask for a token and
+			// wait for it rather than hope the interval landed in time.
+			//
+			// Exported BEFORE the API is ready: mint() rejects while grecaptcha is
+			// still loading, which is the same contract every internal caller
+			// already handles. Sharing these three functions rather than letting
+			// each provider script re-implement execute() keeps one minter per
+			// field, so two scripts cannot race a stale value over a fresh one.
+			window.gswpRecaptcha = {
+				mint: fetchToken,
+				stale: isStale,
+				refresh: refreshAll,
+				ready: function() { return !!api(); }
+			};
+
 			// Wait for whichever plugin's loader tag actually won.
 			function waitForApi(elapsed) {
 				if (api()) {
