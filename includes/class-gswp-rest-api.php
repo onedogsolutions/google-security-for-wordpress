@@ -189,6 +189,13 @@ class GSWP_Rest_Api {
 			// Uninstall keep-data opt-out (see uninstall.php). Readable here
 			// so an operator can confirm the flag before deleting the plugin.
 			'uninstall_keep_data'     => get_option( 'gswp_uninstall_keep_data', '0' ),
+			// Core hardening (opt-in; defaults preserve shipped behavior). See
+			// GSWP_Hardening. These are the stored option values; constants
+			// (GSWP_XMLRPC_MODE etc.) override them at runtime.
+			'xmlrpc_mode'             => GSWP_Hardening::sanitize_mode( get_option( 'gswp_xmlrpc_mode', '' ) ),
+			'block_user_enumeration'  => get_option( 'gswp_block_user_enumeration', '0' ),
+			'header_hygiene'          => get_option( 'gswp_header_hygiene', '0' ),
+			'lock_file_editor'        => get_option( 'gswp_lock_file_editor', '0' ),
 		);
 
 		return new WP_REST_Response( $settings, 200 );
@@ -958,6 +965,12 @@ class GSWP_Rest_Api {
 			// plugin and uninstall.php will leave this site's gswp_ options,
 			// usermeta, transients and cron alone. Default '0' deletes.
 			'uninstall_keep_data',
+			// Core hardening toggles (GSWP_Hardening). Off by default; each
+			// only takes effect from the next request after being set to '1'.
+			// The DISALLOW_FILE_EDIT lock still respects a wp-config value.
+			'block_user_enumeration',
+			'header_hygiene',
+			'lock_file_editor',
 		);
 		// Remember CDN toggle states before updating so a 0 -> 1 transition can
 		// trigger an immediate IP-list refresh.
@@ -1131,6 +1144,13 @@ class GSWP_Rest_Api {
 				? $params['conflict_mode']
 				: 'off';
 			update_option( 'gswp_conflict_mode', $mode );
+		}
+
+		// XML-RPC posture. Strict whitelist: only '', 'block' and 'disabled'
+		// are stored; anything else falls back to '' (unchanged behavior), so
+		// a bad value can never silently mean "block everything".
+		if ( isset( $params['xmlrpc_mode'] ) ) {
+			update_option( 'gswp_xmlrpc_mode', GSWP_Hardening::sanitize_mode( $params['xmlrpc_mode'] ) );
 		}
 
 		// Two-factor: master switch.
