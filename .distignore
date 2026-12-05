@@ -17,7 +17,6 @@ PLAN-*.md
 AUDIT-*.md
 AUDIT_*.md
 AUDIT_STATE.json
-build/
 dist/
 *.zip
 .agent-teams/
