@@ -519,15 +519,16 @@
  ],
  "completed_ids": [
   "H1",
-  "H3",
-  "M2",
-  "M3",
-  "M4",
   "H2",
+  "H3",
+  "H4",
   "L1",
   "L2",
   "L3",
-  "L4"
+  "L4",
+  "M2",
+  "M3",
+  "M4"
  ],
  "h4_root_cause": {
   "verdict": "by-design",
@@ -537,16 +538,17 @@
  },
  "deferred_ids": [],
  "gf_stripe_regression_matrix": {
-  "GF-ZC-01_zero_dollar_total_protected": "pass - real enterprise-key garbage token on $0 product form w/ active Stripe feed -> recaptcha_failed, exactly 1 real Google assessment, 0 Stripe egress attempts, no entry",
-  "GF-ZC-02_zero_dollar_coupon_no_stripe_intent": "pass - internal-declared no-token submit admitted on $0 form with active Stripe feed; add-on's own gform_stripe_is_valid_payment_amount probe fired with payment_amount:0 (is_valid false) -> aborted; 0 Stripe HTTP attempts; entry saved, payment_status null",
-  "GF-ZC-03_zero_dollar_missing_or_invalid_token_blocked": "pass - missing token (injection recorded, non-internal) -> record_rejection('missing token'), invalid, no entry, 0 Google calls; invalid-token variant = real recaptcha_failed verdict (ZC-01)",
-  "GF-RP-01_legit_stripe_payment_and_3ds_repost": "n/a - Stripe creds absent on sandbox (gf_stripe options unset; feed carried placeholder sk_test_zzz only) and PaymentElement/3DS repost needs a real browser session; nothing fabricated",
-  "GF-RP-02_exact_post_replay_same_token_blocked": "pass - real pre-check stored FAILED verdict (Google assessment #1); separate completion request with exact token -> verdict replayed, 0 Google assessments, no entry; failed verdict retained (not DUPE-expired)",
-  "GF-RP-03_reused_token_altered_payload_blocked": "pass - fresh garbage token + gswp_gf_spent naming a stored failure -> prior refusal replayed with 0 Google assessments, not admitted (spent field cannot launder a fresh token)",
-  "GF-RP-04_blocked_before_stripe_api_call": "pass - $25 product form garbage token rejected at prio 9, strictly before Stripe maybe_validate at prio 20; 0 attempted Stripe HTTP (pre_http_request capture+hard-block), no entry",
-  "GF-RP-05_validation_or_decline_retry_refreshes_token": "n/a - decline/validation-retry token refresh requires real Stripe keys + browser PaymentElement session; not simulable server-side; not fabricated",
-  "GF-RP-06_ajax_and_multipage_no_double_consume": "pass - emulated-AJAX pre-check (wp_doing_ajax filter + action=gfstripe_validate_form, admin-ajax.php itself not driven) + 2 completion posts across separate requests = exactly 1 Google assessment total, no double-consume; multipage token-spend deliberately deferred per finding D (code comment + open_questions)",
-  "GF-RP-07_repost_bridge_expires_and_single_use": "pass - 1s-TTL verdict not replayed after expiry (fresh token fell through to real assessment); PASS verdict redeems exactly once (admitted one $0 entry, transient gone, re-use re-scored->rejected); PASS under spent never admits and is retained"
+  "GF-ZC-01_zero_dollar_total_protected": "pass (final re-run) - real enterprise-key garbage token on $0 product form w/ active Stripe feed -> recaptcha_failed, exactly 1 real Google assessment, 0 Stripe egress attempts, no entry",
+  "GF-ZC-02_zero_dollar_coupon_no_stripe_intent": "pass (final re-run) - internal-declared no-token submit admitted on $0 form with active Stripe feed; add-on's own gform_stripe_is_valid_payment_amount probe fired with payment_amount:0 (is_valid false) -> aborted; 0 Stripe HTTP attempts; entry saved, payment_status null",
+  "GF-ZC-03_zero_dollar_missing_or_invalid_token_blocked": "pass (final re-run) - missing token on non-internal $0 form -> record_rejection('missing token'), invalid, no entry, 0 Google calls; invalid-token variant = real recaptcha_failed verdict (ZC-01). Round-8 note: first attempt ran while zero form was still declared internal and admitted via the ZC-02 mechanism (behavior-consistent); de-internalized exactly per round-6 sequence and re-ran for the recorded result; artifact entry #30 removed by form-cascade, SQL-verified 0",
+  "GF-RP-01_legit_stripe_payment_and_3ds_repost": "n/a - Stripe creds absent on sandbox (gf_stripe options unset; feed carried placeholder sk_test_zzz only) and PaymentElement/3DS repost needs a real browser session; nothing fabricated (final re-run: wording unchanged, still n/a)",
+  "GF-RP-02_exact_post_replay_same_token_blocked": "pass (final re-run) - stored FAILED verdict; exact-token re-post in a separate request refused from stored verdict, 0 Google assessments, no entry; failed verdict retained (not DUPE-expired). Output shape byte-identical to round 6 incl. empty form_message (verdict text lives in the retained transient; marker check inconclusive in BOTH rounds - no behavior delta)",
+  "GF-RP-03_reused_token_altered_payload_blocked": "pass (final re-run) - fresh garbage token + gswp_gf_spent naming a stored failure -> prior refusal replayed with 0 Google assessments, not admitted (spent field cannot launder a fresh token); L1 cross-check: no local stamp existed for these tokens (no scored admit) - refusal comes from the verdict bridge before verify_token, so L1 changes nothing here",
+  "GF-RP-04_blocked_before_stripe_api_call": "pass (final re-run) - $25 product form garbage token rejected at prio 9, strictly before Stripe maybe_validate at prio 20; 0 attempted Stripe HTTP (pre_http_request capture+hard-block), exactly 1 real Google assessment, no entry",
+  "GF-RP-05_validation_or_decline_retry_refreshes_token": "n/a - decline/validation-retry token refresh requires real Stripe keys + browser PaymentElement session; not simulable server-side; not fabricated (final re-run: wording unchanged, still n/a)",
+  "GF-RP-06_ajax_and_multipage_no_double_consume": "pass (final re-run) - emulated-AJAX pre-check (wp_doing_ajax filter + action=gfstripe_validate_form) + 2 completion posts across separate requests = exactly 1 Google assessment total, failed verdict retained across requests, no double-consume; L1: no scored admit so no stamp and no behavior change; multipage token-spend deliberately deferred per finding D",
+  "GF-RP-07_repost_bridge_expires_and_single_use": "pass (final re-run) - 1s-TTL verdict not replayed after expiry (fresh token fell through to real assessment, 1 call); PASS verdict redeems exactly once (admitted one $0 entry, transient gone); re-use refused via genuine re-score (1 Google call -> recaptcha_failed); PASS under spent never admits and is retained. L1 semantic check: the bridge-redeemed admit token carried NO local stamp after admission (verified) - correct, since stamps cover scored-Google admits only",
+  "_l1_final_probe": "pass (final re-run) - canned Google valid 0.9 admit -> true + stamp gswp_tok_used_<sha256[0:32]> TTL 900s, 1 egress; exact-token replay in NEW instance with Google hard-blocked -> recaptcha_expired with 0 Google egress (r8 fail-side expectation); EXPIRED/low-score/fail-open paths not stamped; probe stamp deleted inline; gswp_tok_used_* rows = 0 at matrix start AND end (no purge needed: no matrix case performs a scored admit; documented per checklist)"
  },
  "triage_summary": {
   "raw": 83,
@@ -562,16 +564,16 @@
   }
  },
  "open_questions": [
-  "OQ-1/H4: homepage loads no enterprise.js with key_type=enterprise - intended toggle or regression?",
-  "D2: implement claimed hardening features (xmlrpc, REST enumeration, headers, file-edit) and/or correct readme claims",
+  "OQ-1/H4: resolved: by-design, documented round 2; H3 async landed",
   "D (GF multipage token spend): deliberate DEFER, product decision needed - validate_submission skips token verification on non-last GFFormDisplay pages; enforcement-wide posture kept; cross-referenced in code comment at the score_submission call in includes/class-gswp-provider-gravity-forms.php",
-  "D3 residual: GF-RP-01/GF-RP-05 remain n/a until real Stripe TEST keys + a browser are provisioned on the sandbox; all other 8 matrix cases ran live with real Google verdicts",
   "PERF-011 (documented-defer, r7): GFUtils::get_field_values does not exist in this tree (0 grep matches for get_field_values/GFUtils) - no memoization target; closed as documented-defer.",
   "PERF-012 (documented-defer, r7): only gform_get_meta use is GSWP_Provider_Gravity_Forms::annotate() (includes/class-gswp-provider-gravity-forms.php:2039-2053), already early-return guarded and event-driven (payment completed/refunded, not per-submit); deferred per if-in-doubt rule."
  ],
  "approval_gate": {
-  "status": "awaiting_user_approval",
-  "phase3_edits_started": false,
+  "status": "approved (D2+D3) — user approved corrections + both test rounds",
+  "phase3_edits_started": true,
+  "completed": "all 11 findings; see rounds_log",
+  "approved_date": "2026-12-05",
   "report_version": "final-2026-12-05"
  },
  "final_findings": {
@@ -849,6 +851,15 @@
    },
    "deploy_notes": "local-only branch, 4 commits + this state commit; L2 fixup (cap trigger semantics: batch-size, not store+batch) squashed via autosquash before deploy; both deploys verified md5",
    "commit_hash": "fe98945 L1; ed9487b L2; 7e45088 L3; 47e8b2b L4; this file in chore(audit) round 7 state commit"
+  },
+  {
+   "round": 8,
+   "date": "2026-12-05",
+   "findings": [],
+   "files": [
+    "AUDIT_STATE.json"
+   ],
+   "note": "FINAL verification round, no code changes (php -l 74/0; nothing failed so no fix commit). Clean redeploy from git HEAD green incl. fresh-extract known-files, page/REST verification in separate requests, guarded -old-8 delete. Matrix re-run (round-6 method, L1 semantics): 8 pass / 2 n/a, zero Google egress on replay cases, bridge-redeem correctly unstamped, probe stamps self-cleaned (tok_used rows 0 start+end). Login-path regression: wp-login POST garbage token -> real Google verdict logged masked (context=wp_login invalidReason: MALFORMED, site_key 6LedwC...9yKU), generic 'Invalid username or password.' shown, garbage not stamped; correct-key+valid-token admit remains browser-only/untestable server-side (consistent with RP-01/05 n/a policy). Post-redeploy health: gf forms 1 entries 0, addon_feed 1 (fluentcrm), all gswp_zz/gswp-r3/fixture strays 0 (users/forms/options/transients), sandbox zips [], debug.log absent, -old-8 gone, modes 0644 x3, log_tail 46/12564B (+1 legit login-verdict line), provider_gf restored '0'. Secrets: no AIza/sk_live in any output (feeds placeholder-only). approval_gate approved, completed_ids 11 sorted, open_questions trimmed to genuine defers + OQ-1 resolved line."
   }
  ],
  "r6_prep": {
@@ -866,5 +877,14 @@
    "build $0 fixtures; D3b matrix"
   ]
  },
- "m1_posture_decision": "keep gswp_2fa_block_app_passwords default OFF (opt-in; back-compat). readme caveat + settings description LANDED in round 5 (TwoFactorNotice.jsx wording + readme.txt M1 caveat)."
+ "m1_posture_decision": "keep gswp_2fa_block_app_passwords default OFF (opt-in; back-compat). readme caveat + settings description LANDED in round 5 (TwoFactorNotice.jsx wording + readme.txt M1 caveat).",
+ "final_verification": {
+  "date": "2026-12-05",
+  "php_l": "74 files pass (actual tracked *.php count; 0 failures)",
+  "clean_redeploy": "pass - zip built from git HEAD 5a118d2 per runbook v3 (55-entry zip, 0 audit artifacts, 49 plugin files written, KEEP-prefix, readme skipped, build/ migrated from stashed dir per runbook 'server keeps existing build'); uninstall.php + includes/class-gswp-hardening.php present; server md5==local for verifier+hardening; opcache_reset; fresh request: home 200, wp-login 200, options page as user 1 renders #gswp-admin-root + gswp-hardening-card, gswp/v1/diagnose POST 200 with config_error + recent_log keys (checklist's 'log_tail' == recent_log; route is POST-only), anon /wp-json/wp/v2/users 404 rest_no_route unchanged (HTTP + in-process); -old-8 (50 files) deleted after all-green with realpath+basename exact-path guard",
+  "matrix_rerun": "8 pass / 2 n/a - GF-RP-01/GF-RP-05 n/a (no real Stripe TEST keys; PaymentElement/3DS/decline-retry needs browser); round-6 fixture method replicated exactly (GFAPI gswp-zz-* forms #18/#19, sk_test_zzz placeholder feeds #11/#12, per-request one-pass topology, Stripe egress hard-block + Google counters via pre_http); L1: exact-token replay after scored admit = recaptcha_expired with 0 Google egress; zero Google calls on any replay case; tok_used rows 0 before+after (no stale-purge needed, documented)",
+  "autoload": "gswp_* autoload 1761 B / 69 rows (autoload IN yes/on/auto; WP-side statuses include on/off written by host perf layer); site-wide loaded 153053 B / 384 rows",
+  "debug_log": "absent",
+  "site_health": "home 200 login 200"
+ }
 }
