@@ -567,5 +567,20 @@
     "L2": "LOW log-tail write per line",
     "L3": "LOW distignore/readme pass",
     "L4": "LOW autoload trim + micro-perf to_verify"
-  }
+  },
+  "deploy_runbook": {
+    "branch": "audit/security-perf-cleanup",
+    "steps": [
+      "1. Commit all changes on the branch first (deploy ships tracked HEAD).",
+      "2. cd /Users/rwaterbury/Developer/google-security-for-wordpress && git archive --format=zip --prefix=google-security-for-wordpress/ -o /tmp/gswp-deploy.zip HEAD -- . ':(exclude)STATE.md' ':(exclude)docs' ':(exclude)tests' ':(exclude)src' ':(exclude)*.zip' && zip -d /tmp/gswp-deploy.zip 'google-security-for-wordpress/AUDIT-*' 'google-security-for-wordpress/PLAN-*' 'google-security-for-wordpress/STATE.md' >/dev/null; unzip -l /tmp/gswp-deploy.zip | grep -cE 'AUDIT|PLAN-|STATE' (expect 0; zip -d warns harmlessly if a pattern matches nothing)",
+      "3. MCP server novamira-test-onedog-solu, tool mcp__novamira-test-onedog-solu__mcp-adapter-execute-ability, ability_name novamira/create-upload-link, parameters {path:'wp-content/novamira-sandbox/gswp-deploy.zip', overwrite:true, expires_in:300}",
+      "4. curl -sS -X PUT -H \"X-Novamira-Upload-Token: <token>\" --data-binary @/tmp/gswp-deploy.zip <upload_url>   (expect JSON with bytes_written)",
+      "5. novamira/execute-php extract: open ZipArchive on WP_CONTENT_DIR.'/novamira-sandbox/gswp-deploy.zip', loop numFiles, skip entries not starting 'google-security-for-wordpress/' and any AUDIT/STATE/readme.txt, stream_copy_to_stream to WP_PLUGIN_DIR+'/'+relpath, return files_written + md5_file of changed files. If stale behavior suspected also call opcache_reset().",
+      "6. Verify: wp_remote_get(home_url('/')) + wp_remote_get(home_url('/wp-login.php')) codes 200; read WP_CONTENT_DIR.'/debug.log' (create check: absent or unchanged); diff gswp_log_tail count.",
+      "7. NEVER return/echo/log any option value for keys: gswp_gcp_api_key, gswp_secret_key, gswp_site_key values; when testing bad-key paths, save old value in a PHP var, restore in same call, never output it."
+    ],
+    "notes": "build/ (React UI) is git-ignored and NOT shipped by deploy; server keeps existing build. Do not add settings that require new React UI fields without a PHP-rendered fallback; prefer filters/constants for new knobs. deploy writes files one-by-one; ~12ms."
+  },
+  "audit_rounds": [],
+  "rounds_log": []
 }
