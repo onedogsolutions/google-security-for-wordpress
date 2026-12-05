@@ -196,7 +196,7 @@ export default function TwoFactorNotice( {
 								</h4>
 								<p className="mt-1 text-sm text-gray-500">
 									{ __(
-										'Users in an enforced role can no longer create or sign in with application passwords (REST API / XML-RPC), so a password alone can never bypass the second factor. Existing application passwords for these users stop working immediately — reconnect any site-management or backup tools with a non-enforced account (or add an exemption below) before enabling, or turn this off to restore them.',
+										'Off by default: until you enable this, application-password logins (REST API / XML-RPC) for users in enforced roles authenticate with the password alone and skip the second factor. When enabled, those users can no longer create or sign in with application passwords, so a password alone can never bypass the second factor. Existing application passwords for these users stop working immediately — reconnect any site-management or backup tools with a non-enforced account (or add an exemption below) before enabling, or turn this off to restore them.',
 										'google-security-for-wordpress'
 									) }
 								</p>

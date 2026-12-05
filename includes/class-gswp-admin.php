@@ -36,6 +36,11 @@ class GSWP_Admin {
 
 	/**
 	 * Render the administrative page mount container.
+	 *
+	 * The React bundle mounts inside #gswp-admin-root; the Core Hardening
+	 * card below it is plain PHP on purpose — the bundle is not rebuilt
+	 * here, so the card posts to admin-post.php and GSWP_Hardening handles
+	 * the save (nonce + manage_options + strict validation).
 	 */
 	public function render_admin_page() {
 		?>
@@ -44,6 +49,11 @@ class GSWP_Admin {
 				<!-- The React application will mount here -->
 				<p class="description"><?php esc_html_e( 'Loading reCAPTCHA settings...', 'google-security-for-wordpress' ); ?></p>
 			</div>
+			<?php
+			if ( class_exists( 'GSWP_Hardening' ) ) {
+				GSWP_Hardening::render_settings_card();
+			}
+			?>
 		</div>
 		<?php
 	}

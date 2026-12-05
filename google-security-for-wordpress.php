@@ -116,6 +116,13 @@ require_once GSWP_PLUGIN_DIR . 'includes/class-gswp-rest-api.php';
 // false), so the bridge must load unconditionally; it is inert unless MainWP
 // Child fires its filter.
 require_once GSWP_PLUGIN_DIR . 'includes/class-gswp-mainwp-child.php';
+// Core hardening (XML-RPC posture, user-enumeration closure, header hygiene,
+// file-editor lock). Its hooks fire on the front end, on xmlrpc.php requests
+// (init/template_redirect/rest_pre_dispatch) and on admin saves alike, and the
+// DISALLOW_FILE_EDIT define must happen before any admin screen renders, so
+// the class loads and instantiates unconditionally. Every switch is opt-in;
+// the defaults register nothing and change nothing.
+require_once GSWP_PLUGIN_DIR . 'includes/class-gswp-hardening.php';
 // Two-factor authentication. The login challenge runs on wp-login.php (not an
 // admin context) while enrollment runs in the profile screen, so the core class
 // loads unconditionally.
@@ -525,6 +532,11 @@ function gswp_init() {
 	// MainWP child-side settings bridge. Inert unless MainWP Child is active
 	// and dispatches an mwpgswp request over its signed dashboard channel.
 	new GSWP_MainWP_Child();
+
+	// Core hardening: XML-RPC posture, user-enumeration closure, front-end
+	// header hygiene, DISALLOW_FILE_EDIT lock. Opt-in; with every switch at
+	// its default this registers only the settings-form handler.
+	new GSWP_Hardening();
 
 	// Two-factor authentication (TOTP / Google Authenticator). Inert unless the
 	// feature is enabled and a user has enrolled.
