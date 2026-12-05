@@ -14,6 +14,13 @@ package.json
 package-lock.json
 STATE.md
 PLAN-*.md
+AUDIT-*.md
+AUDIT_*.md
+AUDIT_STATE.json
+build/
+dist/
+*.zip
+.agent-teams/
 *.log
 .DS_Store
 .editorconfig
