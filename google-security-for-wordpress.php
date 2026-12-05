@@ -2,7 +2,7 @@
 /**
  * Plugin Name: Google Security for WordPress
  * Description: A Google-powered security suite for WordPress: reCAPTCHA v3 scoring on the WordPress and WooCommerce login, registration, lost password, and checkout forms, plus two-factor authentication (TOTP) compatible with Google Authenticator. Works with or without WooCommerce.
- * Version: 2.33.0
+ * Version: 2.34.0
  * Author: One Dog Solutions
  * Author URI: https://onedog.solutions/
  * Requires at least: 5.8
@@ -47,7 +47,7 @@ if ( version_compare( $wp_version, '5.8', '<' ) ) {
 }
 
 // Define plugin constants.
-define( 'GSWP_VERSION', '2.33.0' );
+define( 'GSWP_VERSION', '2.34.0' );
 define( 'GSWP_PLUGIN_DIR', plugin_dir_path( __FILE__ ) );
 define( 'GSWP_PLUGIN_URL', plugin_dir_url( __FILE__ ) );
 define( 'GSWP_FILE', __FILE__ );
@@ -116,6 +116,13 @@ require_once GSWP_PLUGIN_DIR . 'includes/class-gswp-rest-api.php';
 // false), so the bridge must load unconditionally; it is inert unless MainWP
 // Child fires its filter.
 require_once GSWP_PLUGIN_DIR . 'includes/class-gswp-mainwp-child.php';
+// Core hardening (XML-RPC posture, user-enumeration closure, header hygiene,
+// file-editor lock). Its hooks fire on the front end, on xmlrpc.php requests
+// (init/template_redirect/rest_pre_dispatch) and on admin saves alike, and the
+// DISALLOW_FILE_EDIT define must happen before any admin screen renders, so
+// the class loads and instantiates unconditionally. Every switch is opt-in;
+// the defaults register nothing and change nothing.
+require_once GSWP_PLUGIN_DIR . 'includes/class-gswp-hardening.php';
 // Two-factor authentication. The login challenge runs on wp-login.php (not an
 // admin context) while enrollment runs in the profile screen, so the core class
 // loads unconditionally.
@@ -464,6 +471,20 @@ function gswp_backfill_2fa_origin() {
 add_action( 'init', array( 'GSWP_Client_IP', 'schedule_cdn_refresh' ) );
 add_action( GSWP_Client_IP::CDN_REFRESH_HOOK, array( 'GSWP_Client_IP', 'refresh_cdn_ips' ) );
 
+// While one of this plugin's own cron events runs, log-tail appends
+// persist on the spot instead of waiting for the request-batched flush
+// (GSWP_Log L2) — a background run that fatals must not take its queued
+// log with it. Priority 0 so the flag is up before the handlers below.
+add_action( GSWP_Client_IP::CDN_REFRESH_HOOK, array( 'GSWP_Log', 'begin_immediate' ), 0 );
+add_action( GSWP_Alerts::DIGEST_HOOK, array( 'GSWP_Log', 'begin_immediate' ), 0 );
+
+// One-shot, admin-only, at most one bounded query per request: demotes the
+// CDN option family (the heaviest autoloaded rows this plugin owns, 2.7 KB
+// on a mid-size site) from wp_options autoload. Values and read paths are
+// untouched; see GSWP_Client_IP::trim_autoload() for why the flip is a
+// direct single-column update. (L4)
+add_action( 'init', array( 'GSWP_Client_IP', 'trim_autoload' ), 99 );
+
 /**
  * Initialize the plugin classes.
  */
@@ -525,6 +546,11 @@ function gswp_init() {
 	// MainWP child-side settings bridge. Inert unless MainWP Child is active
 	// and dispatches an mwpgswp request over its signed dashboard channel.
 	new GSWP_MainWP_Child();
+
+	// Core hardening: XML-RPC posture, user-enumeration closure, front-end
+	// header hygiene, DISALLOW_FILE_EDIT lock. Opt-in; with every switch at
+	// its default this registers only the settings-form handler.
+	new GSWP_Hardening();
 
 	// Two-factor authentication (TOTP / Google Authenticator). Inert unless the
 	// feature is enabled and a user has enrolled.

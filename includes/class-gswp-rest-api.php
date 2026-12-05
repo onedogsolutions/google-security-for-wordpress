@@ -186,6 +186,16 @@ class GSWP_Rest_Api {
 			'pd_force_reset'          => get_option( 'gswp_pd_force_reset', '0' ),
 			'pd_supported'            => GSWP_Password_Defense::supported(),
 			'alert_leak'              => get_option( 'gswp_alert_leak', '1' ),
+			// Uninstall keep-data opt-out (see uninstall.php). Readable here
+			// so an operator can confirm the flag before deleting the plugin.
+			'uninstall_keep_data'     => get_option( 'gswp_uninstall_keep_data', '0' ),
+			// Core hardening (opt-in; defaults preserve shipped behavior). See
+			// GSWP_Hardening. These are the stored option values; constants
+			// (GSWP_XMLRPC_MODE etc.) override them at runtime.
+			'xmlrpc_mode'             => GSWP_Hardening::sanitize_mode( get_option( 'gswp_xmlrpc_mode', '' ) ),
+			'block_user_enumeration'  => get_option( 'gswp_block_user_enumeration', '0' ),
+			'header_hygiene'          => get_option( 'gswp_header_hygiene', '0' ),
+			'lock_file_editor'        => get_option( 'gswp_lock_file_editor', '0' ),
 		);
 
 		return new WP_REST_Response( $settings, 200 );
@@ -206,14 +216,79 @@ class GSWP_Rest_Api {
 		$results = array(
 			'timestamp'      => gmdate( 'Y-m-d H:i:s' ) . ' UTC',
 			'configuration'  => $this->diagnose_configuration(),
+			'config_error'   => $this->diagnose_config_error(),
 			'connectivity'   => $this->diagnose_connectivity(),
 			'account_defender' => $this->diagnose_account_defender(),
 			'transaction_defense' => $this->diagnose_transaction_defense(),
 			'loader_conflicts' => $this->diagnose_loader_conflicts(),
 			'form_coverage' => $this->diagnose_form_coverage(),
+			'recent_log'     => $this->diagnose_recent_log(),
 		);
 
 		return new WP_REST_Response( $results, 200 );
+	}
+
+	/**
+	 * The recent event log, for the diagnostics response.
+	 *
+	 * zero-charge audit finding E: GSWP_Log::tail() had no callers anywhere,
+	 * so every rejection reason, coverage gap and config warning was written
+	 * into the gswp_log_tail option and shown to nobody on a site with no
+	 * WooCommerce log viewer. This is the read-side: the last 15 entries,
+	 * newest first, on the same manage_options gate as the rest of diagnose.
+	 *
+	 * Log lines are written with masked keys at the point of writing, but an
+	 * older entry could predate that, so any live credential value is masked
+	 * out again here with the same masking helper before the response leaves.
+	 *
+	 * @return array {count:int, entries:array<int,array{time:int,time_utc:string,level:string,message:string}>}
+	 */
+	private function diagnose_recent_log() {
+		$entries = GSWP_Log::tail( 15 );
+
+		if ( empty( $entries ) ) {
+			return array(
+				'count'   => 0,
+				'entries' => array(),
+			);
+		}
+
+		// Values that must never leave the site, even inside an admin-visible
+		// log line: masked with the existing helper if any entry still carries
+		// one in the clear.
+		$secrets = array_filter(
+			array(
+				(string) get_option( 'gswp_site_key', '' ),
+				(string) get_option( 'gswp_secret_key', '' ),
+				(string) get_option( 'gswp_gcp_api_key', '' ),
+			),
+			'strlen'
+		);
+
+		$out = array();
+		foreach ( $entries as $entry ) {
+			$message = isset( $entry['message'] ) ? (string) $entry['message'] : '';
+
+			foreach ( $secrets as $secret ) {
+				if ( false !== strpos( $message, $secret ) ) {
+					$message = str_replace( $secret, GSWP_Recaptcha_Loader::mask_key( $secret ), $message );
+				}
+			}
+
+			$time = isset( $entry['time'] ) ? (int) $entry['time'] : 0;
+
+			$out[] = array(
+				'time'     => $time,
+				'time_utc' => $time ? gmdate( 'Y-m-d H:i:s', $time ) . ' UTC' : '',
+				'level'    => isset( $entry['level'] ) ? sanitize_key( (string) $entry['level'] ) : '',
+				'message'  => wp_strip_all_tags( $message ),
+			);
+		}
+
+		return array(
+			'count'   => count( $out ),
+			'entries' => $out,
+		);
 	}
 
 	/**
@@ -335,6 +410,29 @@ class GSWP_Rest_Api {
 
 		$suppressing = ! empty( $conflict['suppressing'] );
 
+		// Family-only record (finding F): the same key loaded under both API
+		// families, no divergent-key loader. Say exactly that rather than
+		// describing a key clash that is not happening. Divergent loaders are
+		// real (they carry a src); the family line is synthetic (empty src).
+		$key_clash = false;
+		foreach ( $conflict['loaders'] as $loader ) {
+			if ( ! empty( $loader['src'] ) ) {
+				$key_clash = true;
+				break;
+			}
+		}
+
+		if ( ! $key_clash && ! empty( $conflict['family'] ) ) {
+			return array(
+				'status'      => 'warning',
+				'suppressing' => $suppressing,
+				'observed'    => isset( $conflict['observed'] ) ? gmdate( 'Y-m-d H:i:s', (int) $conflict['observed'] ) . ' UTC' : '',
+				'message'     => __( 'One reCAPTCHA site key is being loaded as both the classic (api.js) and Enterprise (enterprise.js) integrations on the same page. Both scripts are kept because they are different APIs, but one of the plugins involved is configured with the wrong integration type. Set them both to the same type.', 'google-security-for-wordpress' ),
+				'our_key'     => GSWP_Recaptcha_Loader::mask_key( GSWP_Recaptcha_Loader::site_key() ),
+				'loaders'     => $conflict['loaders'],
+			);
+		}
+
 		return array(
 			'status'      => $suppressing ? 'error' : 'warning',
 			'suppressing' => $suppressing,
@@ -402,6 +500,37 @@ class GSWP_Rest_Api {
 		return array(
 			'ok'     => $all_ok,
 			'checks' => $checks,
+		);
+	}
+
+	/**
+	 * Surface the most recent config-error fail-open, while it is fresh.
+	 *
+	 * The verifier fails open on credential/config errors (bad secret, bad
+	 * GCP API key or project ID, Enterprise API disabled) so a misconfiguration
+	 * never blocks every visitor. That is safe only if the operator actually
+	 * finds out, so this reports the short-lived record the verifier stamps at
+	 * those decision points. It carries only a non-revealing error type and a
+	 * Google message scrubbed of any key material — never a secret value.
+	 *
+	 * @return array Config-error status.
+	 */
+	private function diagnose_config_error() {
+		$error = GSWP_Verifier::stored_config_error();
+
+		if ( null === $error ) {
+			return array(
+				'status'  => 'ok',
+				'message' => __( 'No recent configuration errors: the last verification failures were not credential/config problems.', 'google-security-for-wordpress' ),
+			);
+		}
+
+		return array(
+			'status' => 'error',
+			'type'   => (string) $error['type'],
+			'detail' => isset( $error['detail'] ) ? (string) $error['detail'] : '',
+			'time'   => gmdate( 'Y-m-d H:i:s', (int) $error['time'] ) . ' UTC',
+			'message' => __( 'A verification request recently failed with a credential/config error and was failed open (allowed through) so visitors were not blocked. Check the reCAPTCHA keys and GCP project settings; this signal clears on its own about 15 minutes after the last occurrence.', 'google-security-for-wordpress' ),
 		);
 	}
 
@@ -919,6 +1048,16 @@ class GSWP_Rest_Api {
 			'alert_leak',
 			'trusted_cloudflare',
 			'trusted_quiccloud',
+			// Uninstall keep-data opt-out. Set to '1' BEFORE deleting the
+			// plugin and uninstall.php will leave this site's gswp_ options,
+			// usermeta, transients and cron alone. Default '0' deletes.
+			'uninstall_keep_data',
+			// Core hardening toggles (GSWP_Hardening). Off by default; each
+			// only takes effect from the next request after being set to '1'.
+			// The DISALLOW_FILE_EDIT lock still respects a wp-config value.
+			'block_user_enumeration',
+			'header_hygiene',
+			'lock_file_editor',
 		);
 		// Remember CDN toggle states before updating so a 0 -> 1 transition can
 		// trigger an immediate IP-list refresh.
@@ -1092,6 +1231,13 @@ class GSWP_Rest_Api {
 				? $params['conflict_mode']
 				: 'off';
 			update_option( 'gswp_conflict_mode', $mode );
+		}
+
+		// XML-RPC posture. Strict whitelist: only '', 'block' and 'disabled'
+		// are stored; anything else falls back to '' (unchanged behavior), so
+		// a bad value can never silently mean "block everything".
+		if ( isset( $params['xmlrpc_mode'] ) ) {
+			update_option( 'gswp_xmlrpc_mode', GSWP_Hardening::sanitize_mode( $params['xmlrpc_mode'] ) );
 		}
 
 		// Two-factor: master switch.

@@ -41,6 +41,27 @@ class GSWP_Frontend {
 	 * Registration is owned by GSWP_Recaptcha_Loader, which also decides at
 	 * render time whether our tag is emitted or deduplicated against another
 	 * plugin's loader for the same site key.
+	 *
+	 * LOADER SCOPE — H4 root-cause note, 2026-12-05: this is the plugin's
+	 * only site-wide hook on wp_enqueue_scripts and it deliberately
+	 * REGISTERS ONLY; nothing in this class enqueues. Enqueues are made
+	 * exclusively by code paths that print a token field or protect the
+	 * screen on the current page — inject_recaptcha_field() above for the
+	 * WooCommerce login/registration/checkout forms, the GF/FF/CF7/WS Form
+	 * providers, GSWP_Comments, GSWP_Xootix, GSWP_Account_Defender, and the
+	 * PowerPack/Beaver Builder/Login-Signup Popup bridges via
+	 * GSWP_Assets::enqueue_api_script(), the Blocks checkout integration
+	 * (registered script handle), and GSWP_Login::print_scripts() on
+	 * wp-login.php. A page without a protected form — a plain homepage —
+	 * therefore loads no loader tag: this is by design (load only where a
+	 * token can be needed), not an enqueue regression. No option or filter
+	 * exists to opt into unconditional site-wide loading (greps for
+	 * gswp_load_loader / gswp_site_wide match nothing in code or options);
+	 * if cross-page Enterprise telemetry is ever wanted on form-free pages,
+	 * the future opt-in — a filter consulted here that upgrades
+	 * ensure_registered() to GSWP_Recaptcha_Loader::enqueue() — belongs at
+	 * this gate, where the dedup in filter_tag still keeps one loader per
+	 * key per page.
 	 */
 	public function register_scripts() {
 		GSWP_Recaptcha_Loader::ensure_registered();

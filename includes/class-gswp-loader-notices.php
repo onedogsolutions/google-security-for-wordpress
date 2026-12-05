@@ -18,6 +18,11 @@
  *               persists. Since 2.18.1 it can only arise by deliberate choice:
  *               the recommended mode removes nothing.
  *
+ * The same notice also carries the same-key/different-family conflict
+ * (zero-charge audit finding F): GSWP_Recaptcha_Loader::record_conflicts()
+ * puts both conflict shapes into one transient record, and the family line
+ * gets its own paragraph naming the masked key.
+ *
  * Notices are shown site-wide on any screen the operator can act from, not just
  * this plugin's settings page: whoever never opens our settings is exactly who
  * needs to see this.
@@ -179,6 +184,19 @@ class GSWP_Loader_Notices {
 				? __( 'The “Remove other plugins’ reCAPTCHA” conflict-handling mode is switched on, and this plugin is stripping another plugin’s reCAPTCHA script because it is configured with a different site key. That plugin’s forms — including payment forms such as Gravity Forms with Stripe — may be failing to submit.', 'google-security-for-wordpress' )
 				: __( 'Another plugin is loading reCAPTCHA with a different site key than this plugin. Only one site key can be pre-rendered per page, so one of the two will fail to execute.', 'google-security-for-wordpress' )
 		) . '</p>';
+
+		// Finding F (zero-charge audit): the same key loaded as both api.js and
+		// enterprise.js rides the same record and the same notice; this line
+		// states what that specific conflict is, because it is not a key clash.
+		if ( ! empty( $conflict['family'] ) ) {
+			echo '<p>' . esc_html(
+				sprintf(
+					/* translators: %s: masked site key. */
+					__( 'Site key %s is being loaded as BOTH the classic (api.js) and Enterprise (enterprise.js) integrations on the same page. Both scripts are kept because they are different APIs, but one of the plugins involved is configured with the wrong integration type — set them both to the same type.', 'google-security-for-wordpress' ),
+					$conflict['family']
+				)
+			) . '</p>';
+		}
 
 		echo '<ul style="list-style:disc;margin-left:20px;">';
 		foreach ( $conflict['loaders'] as $loader ) {
