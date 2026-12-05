@@ -381,7 +381,10 @@ class GSWP_Verifier {
 		// verify_token(); the Stripe 3DS completion redeems the pre-check
 		// verdict first) — none exists, and by Google's own single-use rule a
 		// successfully-admitted token could not be re-verified successfully in a
-		// second request today either. So refusing locally is verdict-identical.
+		// second request today either. So refusing locally is verdict-identical
+		// — with one deliberate hardening delta: a replay that previously
+		// reached the Enterprise config-error branch could fail OPEN and be
+		// admitted; the local refusal closes that path too (P4-5).
 		$used = get_transient( self::TOKEN_USED_PREFIX . substr( hash( 'sha256', $token ), 0, 32 ) );
 		if ( is_array( $used ) ) {
 			$this->log_rejection( 'token already verified by this site (local one-use cache, not a Google call)', $expected_action, 'invalidReason: DUPE (local)' );
