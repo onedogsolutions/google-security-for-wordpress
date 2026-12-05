@@ -222,9 +222,73 @@ class GSWP_Rest_Api {
 			'transaction_defense' => $this->diagnose_transaction_defense(),
 			'loader_conflicts' => $this->diagnose_loader_conflicts(),
 			'form_coverage' => $this->diagnose_form_coverage(),
+			'recent_log'     => $this->diagnose_recent_log(),
 		);
 
 		return new WP_REST_Response( $results, 200 );
+	}
+
+	/**
+	 * The recent event log, for the diagnostics response.
+	 *
+	 * zero-charge audit finding E: GSWP_Log::tail() had no callers anywhere,
+	 * so every rejection reason, coverage gap and config warning was written
+	 * into the gswp_log_tail option and shown to nobody on a site with no
+	 * WooCommerce log viewer. This is the read-side: the last 15 entries,
+	 * newest first, on the same manage_options gate as the rest of diagnose.
+	 *
+	 * Log lines are written with masked keys at the point of writing, but an
+	 * older entry could predate that, so any live credential value is masked
+	 * out again here with the same masking helper before the response leaves.
+	 *
+	 * @return array {count:int, entries:array<int,array{time:int,time_utc:string,level:string,message:string}>}
+	 */
+	private function diagnose_recent_log() {
+		$entries = GSWP_Log::tail( 15 );
+
+		if ( empty( $entries ) ) {
+			return array(
+				'count'   => 0,
+				'entries' => array(),
+			);
+		}
+
+		// Values that must never leave the site, even inside an admin-visible
+		// log line: masked with the existing helper if any entry still carries
+		// one in the clear.
+		$secrets = array_filter(
+			array(
+				(string) get_option( 'gswp_site_key', '' ),
+				(string) get_option( 'gswp_secret_key', '' ),
+				(string) get_option( 'gswp_gcp_api_key', '' ),
+			),
+			'strlen'
+		);
+
+		$out = array();
+		foreach ( $entries as $entry ) {
+			$message = isset( $entry['message'] ) ? (string) $entry['message'] : '';
+
+			foreach ( $secrets as $secret ) {
+				if ( false !== strpos( $message, $secret ) ) {
+					$message = str_replace( $secret, GSWP_Recaptcha_Loader::mask_key( $secret ), $message );
+				}
+			}
+
+			$time = isset( $entry['time'] ) ? (int) $entry['time'] : 0;
+
+			$out[] = array(
+				'time'     => $time,
+				'time_utc' => $time ? gmdate( 'Y-m-d H:i:s', $time ) . ' UTC' : '',
+				'level'    => isset( $entry['level'] ) ? sanitize_key( (string) $entry['level'] ) : '',
+				'message'  => wp_strip_all_tags( $message ),
+			);
+		}
+
+		return array(
+			'count'   => count( $out ),
+			'entries' => $out,
+		);
 	}
 
 	/**
@@ -345,6 +409,29 @@ class GSWP_Rest_Api {
 		}
 
 		$suppressing = ! empty( $conflict['suppressing'] );
+
+		// Family-only record (finding F): the same key loaded under both API
+		// families, no divergent-key loader. Say exactly that rather than
+		// describing a key clash that is not happening. Divergent loaders are
+		// real (they carry a src); the family line is synthetic (empty src).
+		$key_clash = false;
+		foreach ( $conflict['loaders'] as $loader ) {
+			if ( ! empty( $loader['src'] ) ) {
+				$key_clash = true;
+				break;
+			}
+		}
+
+		if ( ! $key_clash && ! empty( $conflict['family'] ) ) {
+			return array(
+				'status'      => 'warning',
+				'suppressing' => $suppressing,
+				'observed'    => isset( $conflict['observed'] ) ? gmdate( 'Y-m-d H:i:s', (int) $conflict['observed'] ) . ' UTC' : '',
+				'message'     => __( 'One reCAPTCHA site key is being loaded as both the classic (api.js) and Enterprise (enterprise.js) integrations on the same page. Both scripts are kept because they are different APIs, but one of the plugins involved is configured with the wrong integration type. Set them both to the same type.', 'google-security-for-wordpress' ),
+				'our_key'     => GSWP_Recaptcha_Loader::mask_key( GSWP_Recaptcha_Loader::site_key() ),
+				'loaders'     => $conflict['loaders'],
+			);
+		}
 
 		return array(
 			'status'      => $suppressing ? 'error' : 'warning',
