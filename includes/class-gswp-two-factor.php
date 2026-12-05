@@ -652,11 +652,17 @@ class GSWP_Two_Factor {
 	/* ---------------------------------------------------------------------
 	 * Secret encryption at rest (M3)
 	 *
-	 * TOTP secrets are stored as an AES-256-GCM envelope, 'enc:v1:' followed
-	 * by base64( iv[12] . tag[16] . ciphertext ), keyed with
+	 * TOTP secrets are stored in an 'enc:v1:' envelope, keyed with
 	 * hash('sha256', wp_salt('auth') . '|gswp-2fa-secret|' . blog_id, true).
 	 * A database compromise then yields ciphertext, not reusable
 	 * authenticator seeds.
+	 *
+	 * Engine order (see crypto_engine()): sodium_crypto_secretbox
+	 * (XChaCha20-Poly1305, envelope base64( nonce[24] . ciphertext )) is
+	 * preferred; hosts without sodium fall back to openssl AES-256-GCM
+	 * (envelope base64( iv[12] . tag[16] . ciphertext )). Decryption tries
+	 * sodium first, then openssl, so a host that gains or loses sodium
+	 * degrades fail-closed (the owner re-enrols) instead of breaking.
 	 *
 	 * Salt-rotation consequence: the key is derived from the `auth` salt, so
 	 * rotating salts (or cloning usermeta onto a site with different keys)
@@ -665,22 +671,53 @@ class GSWP_Two_Factor {
 	 * so users must re-enrol from their profile. This is deliberately
 	 * fail-closed — a ciphertext is NEVER treated as a plaintext secret.
 	 *
-	 * If the OpenSSL extension is unavailable encryption is skipped entirely
-	 * (metas are written as plaintext exactly as before), so an unusual host
-	 * is never corrupted; a single GSWP_Log::info() notes it per request.
+	 * If no usable AEAD engine exists (neither sodium nor OpenSSL) encryption
+	 * is skipped entirely (metas are written as plaintext exactly as before),
+	 * so an unusual host is never corrupted; a single GSWP_Log::info() notes
+	 * it per request.
 	 * ------------------------------------------------------------------- */
 
-	/** Set once per request when encryption is skipped for missing OpenSSL. */
+	/** Set once per request when encryption is skipped for a missing engine. */
 	private static $no_openssl_logged = false;
 
 	/**
-	 * Whether a stored meta value carries the encryption envelope prefix.
+	 * Whether a stored meta value carries any encryption envelope prefix.
 	 *
 	 * @param string $value Stored meta value.
 	 * @return bool
 	 */
 	private static function secret_is_encrypted( $value ) {
 		return 0 === strpos( (string) $value, self::SECRET_PREFIX );
+	}
+
+	/**
+	 * Which AEAD engine this host actually supports for secret encryption.
+	 *
+	 * Probed once per request: sodium's secretbox first (libsodium is present
+	 * on virtually all modern WordPress hosts and cannot misreport), then
+	 * openssl AES-256-GCM — a live canary encrypt, because some FPM builds
+	 * list ciphers their registry then refuses. Returns '' when neither
+	 * works; the caller then stores plaintext exactly as before.
+	 *
+	 * @return string 'sodium' | 'openssl' | ''
+	 */
+	private static function crypto_engine() {
+		static $engine = null;
+		if ( null !== $engine ) {
+			return $engine;
+		}
+		if ( function_exists( 'sodium_crypto_secretbox' ) && defined( 'SODIUM_CRYPTO_SECRETBOX_NONCEBYTES' ) ) {
+			$engine = 'sodium';
+			return $engine;
+		}
+		if ( function_exists( 'openssl_encrypt' ) ) {
+			$canary_tag = '';
+			$canary     = @openssl_encrypt( 'aes-256-gcm', 'canary', str_repeat( 'k', 32 ), OPENSSL_RAW_DATA, str_repeat( 'i', 12 ), $canary_tag );
+			$engine     = ( false !== $canary ) ? 'openssl' : '';
+			return $engine;
+		}
+		$engine = '';
+		return $engine;
 	}
 
 	/**
@@ -697,8 +734,12 @@ class GSWP_Two_Factor {
 	 *
 	 * Values that are empty or already enveloped pass through unchanged, so
 	 * encryption is idempotent. Returns plaintext (logging once per request)
-	 * when OpenSSL is unavailable, or '' on an unexpected provider failure —
+	 * when no AEAD engine works, or '' on an unexpected provider failure —
 	 * a half-encrypted value is never written.
+	 *
+	 * Envelope: 'enc:v1:' . algorithm marker ('s' sodium secretbox:
+	 * base64( nonce[24] . ciphertext ); 'o' AES-256-GCM: base64( iv[12] .
+	 * tag[16] . ciphertext )).
 	 *
 	 * @param string $plain Raw Base32 secret.
 	 * @return string 'enc:v1:'-enveloped ciphertext, or $plain unchanged.
@@ -709,22 +750,30 @@ class GSWP_Two_Factor {
 			return $plain;
 		}
 
-		if ( ! function_exists( 'openssl_encrypt' ) ) {
-			self::log_no_openssl_once();
+		$engine = self::crypto_engine();
+
+		if ( 'sodium' === $engine ) {
+			$nonce  = random_bytes( SODIUM_CRYPTO_SECRETBOX_NONCEBYTES );
+			$cipher = sodium_crypto_secretbox( $plain, $nonce, self::secret_key() );
+			if ( is_string( $cipher ) && '' !== $cipher ) {
+				return self::SECRET_PREFIX . 's' . base64_encode( $nonce . $cipher );
+			}
 			return $plain;
 		}
 
-		$iv  = random_bytes( 12 );
-		$tag = '';
-
-		$cipher = openssl_encrypt( 'aes-256-gcm', $plain, self::secret_key(), OPENSSL_RAW_DATA, $iv, $tag );
-		if ( false === $cipher ) {
-			// Keep the previous behaviour rather than writing a corrupt value.
-			return $plain;
+		if ( 'openssl' === $engine ) {
+			$iv     = random_bytes( 12 );
+			$tag    = '';
+			$cipher = openssl_encrypt( 'aes-256-gcm', $plain, self::secret_key(), OPENSSL_RAW_DATA, $iv, $tag );
+			if ( false === $cipher || '' === $tag ) {
+				// Keep the previous behaviour rather than writing a corrupt value.
+				return $plain;
+			}
+			return self::SECRET_PREFIX . 'o' . base64_encode( $iv . $tag . $cipher );
 		}
 
-		// IV packed first, then the 16-byte GCM tag, then the ciphertext.
-		return self::SECRET_PREFIX . base64_encode( $iv . $tag . $cipher );
+		self::log_no_crypto_once();
+		return $plain;
 	}
 
 	/**
@@ -732,9 +781,10 @@ class GSWP_Two_Factor {
 	 *
 	 * @param string $stored Raw meta value.
 	 * @return string Raw Base32 secret; '' for empty values and for envelopes
-	 *                that fail authentication (tampered value, or a rotated
-	 *                salt — see the section docblock above). A legacy value
-	 *                without the prefix is returned unchanged (plaintext
+	 *                that fail authentication (tampered value, an envelope
+	 *                written by an engine this host lost, or a rotated salt —
+	 *                see the section docblock above). A legacy value without
+	 *                the prefix is returned unchanged (plaintext
 	 *                passthrough until it is lazily re-encrypted).
 	 */
 	private static function decrypt_secret( $stored ) {
@@ -746,19 +796,29 @@ class GSWP_Two_Factor {
 			return $stored;
 		}
 
-		$raw = base64_decode( substr( $stored, strlen( self::SECRET_PREFIX ) ), true );
-		if ( ! is_string( $raw ) || strlen( $raw ) < 28 || ! function_exists( 'openssl_decrypt' ) ) {
-			return ''; // Malformed envelope — fail closed.
+		$algo = substr( $stored, strlen( self::SECRET_PREFIX ), 1 );
+		$raw  = base64_decode( substr( $stored, strlen( self::SECRET_PREFIX ) + 1 ), true );
+
+		if ( 's' === $algo ) {
+			if ( ! is_string( $raw ) || strlen( $raw ) <= SODIUM_CRYPTO_SECRETBOX_NONCEBYTES || ! function_exists( 'sodium_crypto_secretbox_open' ) ) {
+				return ''; // Malformed envelope or engine gone — fail closed.
+			}
+			$plain = sodium_crypto_secretbox_open( substr( $raw, SODIUM_CRYPTO_SECRETBOX_NONCEBYTES ), substr( $raw, 0, SODIUM_CRYPTO_SECRETBOX_NONCEBYTES ), self::secret_key() );
+			return false === $plain ? '' : $plain;
 		}
 
-		$iv     = substr( $raw, 0, 12 );
-		$tag    = substr( $raw, 12, 16 );
-		$cipher = substr( $raw, 28 );
+		if ( 'o' === $algo ) {
+			if ( ! is_string( $raw ) || strlen( $raw ) < 28 || ! function_exists( 'openssl_decrypt' ) ) {
+				return ''; // Malformed envelope — fail closed.
+			}
+			$iv     = substr( $raw, 0, 12 );
+			$tag    = substr( $raw, 12, 16 );
+			$cipher = substr( $raw, 28 );
+			$plain  = openssl_decrypt( 'aes-256-gcm', $cipher, self::secret_key(), OPENSSL_RAW_DATA, $iv, $tag );
+			return false === $plain ? '' : $plain;
+		}
 
-		$plain = openssl_decrypt( 'aes-256-gcm', $cipher, self::secret_key(), OPENSSL_RAW_DATA, $iv, $tag );
-
-		// false ⇒ auth-tag mismatch: return '' so callers see "no secret".
-		return false === $plain ? '' : $plain;
+		return ''; // Unknown envelope version — fail closed.
 	}
 
 	/**
@@ -790,7 +850,7 @@ class GSWP_Two_Factor {
 	 * @param string $plain   Raw secret just read from that meta.
 	 */
 	private static function maybe_reencrypt_secret( $user_id, $meta, $plain ) {
-		if ( '' === $plain || ! function_exists( 'openssl_encrypt' ) ) {
+		if ( '' === $plain || '' === self::crypto_engine() ) {
 			return;
 		}
 
@@ -805,13 +865,13 @@ class GSWP_Two_Factor {
 	/**
 	 * Note once per request that secrets stay unencrypted (no OpenSSL).
 	 */
-	private static function log_no_openssl_once() {
+	private static function log_no_crypto_once() {
 		if ( self::$no_openssl_logged || ! class_exists( 'GSWP_Log' ) ) {
 			return;
 		}
 		self::$no_openssl_logged = true;
 
-		GSWP_Log::info( '2FA: OpenSSL extension unavailable - TOTP secrets are being stored unencrypted.' );
+		GSWP_Log::info( '2FA: no AEAD engine available (neither sodium nor OpenSSL AES-256-GCM works on this host) - TOTP secrets are being stored unencrypted.' );
 	}
 
 	/**
