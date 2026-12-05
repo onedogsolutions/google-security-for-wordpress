@@ -4,7 +4,7 @@ Tags: security, recaptcha, captcha, spam, two-factor, 2fa, login, woocommerce
 Requires at least: 5.8
 Tested up to: 7.1
 Requires PHP: 7.4
-Stable tag: 2.33.0
+Stable tag: 2.34.0
 License: GPLv2 or later
 License URI: https://www.gnu.org/licenses/gpl-2.0.html
 
@@ -105,13 +105,23 @@ By design: the loader is registered only where a protected form or token field i
 
 == Changelog ==
 
-= 2.33.0 =
-* Added: opt-in Core Hardening — XML-RPC posture (off/block/disable), user-enumeration closure (REST users routes + author archives), front-end header hygiene, DISALLOW_FILE_EDIT lock; settings card, REST fields, constants and filters.
+= 2.34.0 =
+* Fixed: Gravity Forms Fraud Defense validation now runs at `gform_validation` priority 9, deterministically before any payment add-on, closing a load-order race that could strand an authorized payment after a rejection.
+* Fixed: TOTP secret decryption evaluates Sodium availability before its constants (no fatal on hosts without the extension) and logs one warning per user when a stored secret fails envelope authentication (rotated salts) instead of silently de-enrolling.
+* Added: local single-use token cache (hashed, 15-min TTL, `gswp_token_replay_cache_ttl`) as replay defense-in-depth; closes a pre-existing fail-open replay path.
+* Added: `/diagnose` now surfaces the masked recent-log tail; same-key reCAPTCHA family conflicts reach the admin notice.
+* Added: `gswp_hardening_allow_user_route` filter to exempt legitimate users-route lookups from the enumeration guard; enumeration docs now state exactly which cohorts are refused.
+* Changed: log-tail writes batched per request with immediate flush for errors; CDN IP options de-autoloaded.
+* Changed: `.distignore` keeps the required `build/` admin bundle in release zips and excludes development artifacts.
+* Added: opt-in Core Hardening — XML-RPC posture (off/block/disable), user-enumeration closure (REST users routes + author archives), front-end header hygiene, DISALLOW_FILE_EDIT lock; settings card, REST fields, constants and filters, all default off.
 * Added: TOTP secrets encrypted at rest (Sodium secretbox / AES-256-GCM envelope, lazy migration).
 * Added: uninstall cleanup of all plugin options, transients, user meta and cron hooks, with `gswp_uninstall_keep_data` opt-out.
 * Added: admin notice + diagnose status for configuration-error fail-open, with optional strict mode.
 * Changed: reCAPTCHA loader tags load async by default.
-* Docs: readme rewritten to describe shipped behavior only.
+* Docs: readme rewritten to describe shipped behavior only; enumeration wording aligned with exact shipped cohorts after adversarial review.
+
+= 2.33.0 =
+* Added: WS Form provider (fifth form integration) held back behind `gswp_provider_ws_form_enabled`, default off.
 
 = 2.21.0–2.32.x =
 * Staged form-provider takeover system, conflict guard, Account Defender, Transaction Defense, Password Defense, alerts digest, trusted proxies and CDN edge lists. See the project release notes.
