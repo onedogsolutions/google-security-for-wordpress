@@ -30,6 +30,9 @@ class GSWP_Two_Factor {
 	const META_LAST_TS     = 'gswp_2fa_last_timestep';
 	const META_LOGIN_NONCE = 'gswp_2fa_login_nonce';
 
+	/** Versioned envelope prefix marking an encrypted secret meta (see M3). */
+	const SECRET_PREFIX = 'enc:v1:';
+
 	/** User meta storing the normalized host a secret was enrolled on. */
 	const META_ORIGIN = 'gswp_2fa_origin';
 
@@ -373,7 +376,7 @@ class GSWP_Two_Factor {
 		}
 
 		if ( '1' !== get_user_meta( $user_id, self::META_ENABLED, true )
-			|| '' === (string) get_user_meta( $user_id, self::META_SECRET, true ) ) {
+			|| '' === self::get_user_secret( $user_id, self::META_SECRET ) ) {
 			return false;
 		}
 
@@ -646,15 +649,184 @@ class GSWP_Two_Factor {
 		);
 	}
 
+	/* ---------------------------------------------------------------------
+	 * Secret encryption at rest (M3)
+	 *
+	 * TOTP secrets are stored as an AES-256-GCM envelope, 'enc:v1:' followed
+	 * by base64( iv[12] . tag[16] . ciphertext ), keyed with
+	 * hash('sha256', wp_salt('auth') . '|gswp-2fa-secret|' . blog_id, true).
+	 * A database compromise then yields ciphertext, not reusable
+	 * authenticator seeds.
+	 *
+	 * Salt-rotation consequence: the key is derived from the `auth` salt, so
+	 * rotating salts (or cloning usermeta onto a site with different keys)
+	 * makes every envelope fail its auth-tag check; decrypt_secret() then
+	 * returns '' and callers treat the user as having no secret configured,
+	 * so users must re-enrol from their profile. This is deliberately
+	 * fail-closed — a ciphertext is NEVER treated as a plaintext secret.
+	 *
+	 * If the OpenSSL extension is unavailable encryption is skipped entirely
+	 * (metas are written as plaintext exactly as before), so an unusual host
+	 * is never corrupted; a single GSWP_Log::info() notes it per request.
+	 * ------------------------------------------------------------------- */
+
+	/** Set once per request when encryption is skipped for missing OpenSSL. */
+	private static $no_openssl_logged = false;
+
+	/**
+	 * Whether a stored meta value carries the encryption envelope prefix.
+	 *
+	 * @param string $value Stored meta value.
+	 * @return bool
+	 */
+	private static function secret_is_encrypted( $value ) {
+		return 0 === strpos( (string) $value, self::SECRET_PREFIX );
+	}
+
+	/**
+	 * Storage key derived from site secrets; never stored or logged.
+	 *
+	 * @return string Raw 32-byte SHA-256 key.
+	 */
+	private static function secret_key() {
+		return hash( 'sha256', wp_salt( 'auth' ) . '|gswp-2fa-secret|' . get_current_blog_id(), true );
+	}
+
+	/**
+	 * Encrypt a secret for storage.
+	 *
+	 * Values that are empty or already enveloped pass through unchanged, so
+	 * encryption is idempotent. Returns plaintext (logging once per request)
+	 * when OpenSSL is unavailable, or '' on an unexpected provider failure —
+	 * a half-encrypted value is never written.
+	 *
+	 * @param string $plain Raw Base32 secret.
+	 * @return string 'enc:v1:'-enveloped ciphertext, or $plain unchanged.
+	 */
+	private static function encrypt_secret( $plain ) {
+		$plain = (string) $plain;
+		if ( '' === $plain || self::secret_is_encrypted( $plain ) ) {
+			return $plain;
+		}
+
+		if ( ! function_exists( 'openssl_encrypt' ) ) {
+			self::log_no_openssl_once();
+			return $plain;
+		}
+
+		$iv  = random_bytes( 12 );
+		$tag = '';
+
+		$cipher = openssl_encrypt( 'aes-256-gcm', $plain, self::secret_key(), OPENSSL_RAW_DATA, $iv, $tag );
+		if ( false === $cipher ) {
+			// Keep the previous behaviour rather than writing a corrupt value.
+			return $plain;
+		}
+
+		// IV packed first, then the 16-byte GCM tag, then the ciphertext.
+		return self::SECRET_PREFIX . base64_encode( $iv . $tag . $cipher );
+	}
+
+	/**
+	 * Decrypt a stored secret.
+	 *
+	 * @param string $stored Raw meta value.
+	 * @return string Raw Base32 secret; '' for empty values and for envelopes
+	 *                that fail authentication (tampered value, or a rotated
+	 *                salt — see the section docblock above). A legacy value
+	 *                without the prefix is returned unchanged (plaintext
+	 *                passthrough until it is lazily re-encrypted).
+	 */
+	private static function decrypt_secret( $stored ) {
+		$stored = (string) $stored;
+		if ( '' === $stored ) {
+			return '';
+		}
+		if ( ! self::secret_is_encrypted( $stored ) ) {
+			return $stored;
+		}
+
+		$raw = base64_decode( substr( $stored, strlen( self::SECRET_PREFIX ) ), true );
+		if ( ! is_string( $raw ) || strlen( $raw ) < 28 || ! function_exists( 'openssl_decrypt' ) ) {
+			return ''; // Malformed envelope — fail closed.
+		}
+
+		$iv     = substr( $raw, 0, 12 );
+		$tag    = substr( $raw, 12, 16 );
+		$cipher = substr( $raw, 28 );
+
+		$plain = openssl_decrypt( 'aes-256-gcm', $cipher, self::secret_key(), OPENSSL_RAW_DATA, $iv, $tag );
+
+		// false ⇒ auth-tag mismatch: return '' so callers see "no secret".
+		return false === $plain ? '' : $plain;
+	}
+
+	/**
+	 * Read a secret meta and return the usable raw secret.
+	 *
+	 * Single accessor for META_SECRET / META_PENDING: transparently decrypts
+	 * envelopes, passes legacy plaintext through, and returns '' when no
+	 * secret is configured OR when an envelope fails authentication, so a
+	 * corrupted value is never mistaken for a working secret.
+	 *
+	 * @param int    $user_id User ID.
+	 * @param string $meta    META_SECRET or META_PENDING.
+	 * @return string
+	 */
+	private static function get_user_secret( $user_id, $meta ) {
+		return self::decrypt_secret( (string) get_user_meta( $user_id, $meta, true ) );
+	}
+
+	/**
+	 * Lazy migration: rewrite a still-plaintext secret meta as ciphertext.
+	 *
+	 * Only ever called from successful paths (admin setup render, and a
+	 * successful challenge verify), so a wrong code never triggers writes.
+	 * One UPDATE, and a no-op when the value is already encrypted or OpenSSL
+	 * is unavailable.
+	 *
+	 * @param int    $user_id User ID.
+	 * @param string $meta    Meta key being migrated.
+	 * @param string $plain   Raw secret just read from that meta.
+	 */
+	private static function maybe_reencrypt_secret( $user_id, $meta, $plain ) {
+		if ( '' === $plain || ! function_exists( 'openssl_encrypt' ) ) {
+			return;
+		}
+
+		$stored = (string) get_user_meta( $user_id, $meta, true );
+		if ( '' === $stored || self::secret_is_encrypted( $stored ) ) {
+			return;
+		}
+
+		update_user_meta( $user_id, $meta, self::encrypt_secret( $plain ) );
+	}
+
+	/**
+	 * Note once per request that secrets stay unencrypted (no OpenSSL).
+	 */
+	private static function log_no_openssl_once() {
+		if ( self::$no_openssl_logged || ! class_exists( 'GSWP_Log' ) ) {
+			return;
+		}
+		self::$no_openssl_logged = true;
+
+		GSWP_Log::info( '2FA: OpenSSL extension unavailable - TOTP secrets are being stored unencrypted.' );
+	}
+
 	/**
 	 * Verify a submitted code against the user's TOTP secret or backup codes.
+	 *
+	 * The stored secret is read through get_user_secret(): an envelope that
+	 * fails authentication yields '' and verification fails closed. On a
+	 * successful match a legacy plaintext secret is re-encrypted in place.
 	 *
 	 * @param int    $user_id User ID.
 	 * @param string $code    Submitted code.
 	 * @return bool
 	 */
 	private function verify_user_code( $user_id, $code ) {
-		$secret = (string) get_user_meta( $user_id, self::META_SECRET, true );
+		$secret = self::get_user_secret( $user_id, self::META_SECRET );
 		if ( '' === $secret ) {
 			return false;
 		}
@@ -665,10 +837,19 @@ class GSWP_Two_Factor {
 		if ( false !== $matched ) {
 			// Record the matched step so the same code cannot be replayed.
 			update_user_meta( $user_id, self::META_LAST_TS, $matched );
+			// Lazy migration: the second factor proved genuine, so persist a
+			// legacy plaintext secret as ciphertext — exactly one extra
+			// UPDATE, and never on a failed attempt.
+			self::maybe_reencrypt_secret( $user_id, self::META_SECRET, $secret );
 			return true;
 		}
 
-		return $this->consume_backup_code( $user_id, $code );
+		if ( $this->consume_backup_code( $user_id, $code ) ) {
+			self::maybe_reencrypt_secret( $user_id, self::META_SECRET, $secret );
+			return true;
+		}
+
+		return false;
 	}
 
 	/* ---------------------------------------------------------------------
@@ -1309,10 +1490,13 @@ JS;
 	 */
 	private function render_setup_rows( $user ) {
 		// Persist a pending secret across the render/submit round-trip.
-		$secret = (string) get_user_meta( $user->ID, self::META_PENDING, true );
+		$secret = self::get_user_secret( $user->ID, self::META_PENDING );
 		if ( '' === $secret ) {
 			$secret = GSWP_TOTP::generate_secret();
-			update_user_meta( $user->ID, self::META_PENDING, $secret );
+			update_user_meta( $user->ID, self::META_PENDING, self::encrypt_secret( $secret ) );
+		} else {
+			// Admin-side read: upgrade a legacy plaintext pending secret in place.
+			self::maybe_reencrypt_secret( $user->ID, self::META_PENDING, $secret );
 		}
 
 		$issuer = wp_specialchars_decode( get_bloginfo( 'name' ), ENT_QUOTES );
@@ -1423,13 +1607,13 @@ JS;
 
 		// First-time enrolment: confirm a code against the pending secret.
 		if ( ! self::user_has_2fa( $user_id ) && ! empty( $_POST['gswp_2fa_setup_code'] ) ) {
-			$pending = (string) get_user_meta( $user_id, self::META_PENDING, true );
+			$pending = self::get_user_secret( $user_id, self::META_PENDING );
 			$code    = sanitize_text_field( wp_unslash( $_POST['gswp_2fa_setup_code'] ) );
 
 			$matched = '' !== $pending ? GSWP_TOTP::verify( $pending, $code, 1 ) : false;
 
 			if ( false !== $matched ) {
-				update_user_meta( $user_id, self::META_SECRET, $pending );
+				update_user_meta( $user_id, self::META_SECRET, self::encrypt_secret( $pending ) );
 				update_user_meta( $user_id, self::META_ENABLED, '1' );
 				update_user_meta( $user_id, self::META_LAST_TS, $matched );
 				update_user_meta( $user_id, self::META_ORIGIN, self::current_site_origin() );
