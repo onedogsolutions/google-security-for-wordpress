@@ -574,14 +574,15 @@
     "branch": "audit/security-perf-cleanup",
     "steps": [
       "1. Commit all changes on the branch first (deploy ships tracked HEAD).",
-      "2. cd /Users/rwaterbury/Developer/google-security-for-wordpress && git archive --format=zip --prefix=google-security-for-wordpress/ -o /tmp/gswp-deploy.zip HEAD -- . ':(exclude)STATE.md' ':(exclude)docs' ':(exclude)tests' ':(exclude)src' ':(exclude)*.zip' && zip -d /tmp/gswp-deploy.zip 'google-security-for-wordpress/AUDIT-*' 'google-security-for-wordpress/PLAN-*' 'google-security-for-wordpress/STATE.md' >/dev/null; unzip -l /tmp/gswp-deploy.zip | grep -cE 'AUDIT|PLAN-|STATE' (expect 0; zip -d warns harmlessly if a pattern matches nothing)",
+      "2. cd /Users/rwaterbury/Developer/google-security-for-wordpress && git archive --format=zip --prefix=google-security-for-wordpress/ -o /tmp/gswp-deploy.zip HEAD -- . ':(exclude)STATE.md' ':(exclude)docs' ':(exclude)tests' ':(exclude)src' ':(exclude)*.zip' && zip -d /tmp/gswp-deploy.zip 'google-security-for-wordpress/AUDIT*' 'google-security-for-wordpress/PLAN*' 'google-security-for-wordpress/STATE.md' >/dev/null; then assert: unzip -l shows 0 entries matching AUDIT|PLAN|STATE (patterns must catch both dash and underscore variants; zip -d warns harmlessly on no-match)",
       "3. MCP server novamira-test-onedog-solu, tool mcp__novamira-test-onedog-solu__mcp-adapter-execute-ability, ability_name novamira/create-upload-link, parameters {path:'wp-content/novamira-sandbox/gswp-deploy.zip', overwrite:true, expires_in:300}",
       "4. curl -sS -X PUT -H \"X-Novamira-Upload-Token: <token>\" --data-binary @/tmp/gswp-deploy.zip <upload_url>   (expect JSON with bytes_written)",
-      "5. novamira/execute-php extract: open ZipArchive on WP_CONTENT_DIR.'/novamira-sandbox/gswp-deploy.zip', loop numFiles, skip entries not starting 'google-security-for-wordpress/' and any AUDIT/STATE/readme.txt, stream_copy_to_stream to WP_PLUGIN_DIR+'/'+relpath, return files_written + md5_file of changed files. If stale behavior suspected also call opcache_reset().",
+      "5. novamira/execute-php extract: ZipArchive on WP_CONTENT_DIR.'/novamira-sandbox/gswp-deploy.zip'; loop numFiles; ONLY entries starting 'google-security-for-wordpress/'; target = WP_PLUGIN_DIR . '/' . FULL_ENTRY_NAME (KEEP the google-security-for-wordpress/ prefix - stripping it scatters the plugin into the plugins dir root; if that ever happens, delete exactly the manifest entries, never a recursive delete); skip AUDIT/STATE/readme.txt; stream_copy_to_stream; wp_mkdir_p parents; return files_written + md5s; call opcache_reset() at end.",
       "6. Verify: wp_remote_get(home_url('/')) + wp_remote_get(home_url('/wp-login.php')) codes 200; read WP_CONTENT_DIR.'/debug.log' (create check: absent or unchanged); diff gswp_log_tail count.",
       "7. NEVER return/echo/log any option value for keys: gswp_gcp_api_key, gswp_secret_key, gswp_site_key values; when testing bad-key paths, save old value in a PHP var, restore in same call, never output it."
     ],
-    "notes": "build/ (React UI) is git-ignored and NOT shipped by deploy; server keeps existing build. Do not add settings that require new React UI fields without a PHP-rendered fallback; prefer filters/constants for new knobs. deploy writes files one-by-one; ~12ms."
+    "notes": "build/ (React UI) is git-ignored and NOT shipped by deploy; server keeps existing build. Do not add settings that require new React UI fields without a PHP-rendered fallback; prefer filters/constants for new knobs. deploy writes files one-by-one; ~12ms.",
+    "version": 2
   },
   "audit_rounds": [],
   "rounds_log": [
@@ -612,6 +613,11 @@
       },
       "commit_hash": "59832defc9b456fdd73ef37d4c99870d0007cfe4",
       "deploy_notes": "runbook zip -d pattern 'AUDIT-*' misses the tracked AUDIT_REPORT.md/AUDIT_STATE.json (underscore) - added AUDIT_* pattern; runbook step-5 dest WP_PLUGIN_DIR.'/'.relpath must KEEP the google-security-for-wordpress/ prefix - a prefix-stripped first extract scattered 47 files into wp-content/plugins/ root, all removed, site untouched (verified before cleanup), redeployed correctly with prefix kept + opcache_reset; server zip deleted after extract"
+    },
+    {
+      "round": "runbook-v2",
+      "date": "2026-12-05",
+      "note": "fixed zip -d underscore pattern + prefix-keep warning after round-1 incident (strays cleaned, plugin untouched)"
     }
   ],
   "r6_prep": {
