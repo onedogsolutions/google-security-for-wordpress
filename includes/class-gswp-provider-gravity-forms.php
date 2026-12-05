@@ -909,12 +909,23 @@ class GSWP_Provider_Gravity_Forms implements GSWP_Form_Provider {
 		// put it there — independent of which path produced the markup.
 		add_filter( 'gform_get_form_filter', array( $this, 'inject_into_markup' ), 99, 2 );
 
-		// UNVERIFIED hook choice: gform_validation is GF's canonical validation
-		// filter and runs before payment feeds process. The critical unknown is
-		// whether the card is authorised client-side before submission in the
-		// configured Stripe mode; if so, a rejection here stops the entry but
-		// not the authorisation.
-		add_filter( 'gform_validation', array( $this, 'validate_submission' ), 20 );
+		// gform_validation is GF's canonical validation filter and runs before
+		// payment feeds process. A rejection here stops the entry; whether it
+		// also stops an authorization depends on running BEFORE the payment
+		// add-on's own gform_validation callback.
+		//
+		// Priority 9 — zero-charge audit finding B (AUDIT-gravity-stripe-zero-charge.md).
+		// GFPaymentAddOn::maybe_validate registers at priority 20
+		// (gravityforms/includes/addon/class-gf-payment-addon.php:220). At the
+		// old matching priority 20 our execution order was decided only by
+		// plugin registration order — luck, not design: any load-order change
+		// would let the add-on authorize the card before we invalidated the
+		// submission, stranding an uncaptured PaymentIntent with no entry and
+		// no void path. At 9 we always precede any payment add-on regardless
+		// of plugin load order; maybe_validate early-returns on
+		// is_valid === false, so a refusal here means the gateway is never
+		// reached.
+		add_filter( 'gform_validation', array( $this, 'validate_submission' ), 9 );
 		add_filter( 'gform_validation_message', array( $this, 'validation_message' ), 10, 2 );
 
 		// A low score on a form that neither takes payment nor creates an
@@ -1173,6 +1184,20 @@ class GSWP_Provider_Gravity_Forms implements GSWP_Form_Provider {
 			}
 		}
 
+		// Token verification point. This call spends the submitted token: an
+		// Enterprise assessment consumes it at Google, and a second call for
+		// the same token returns DUPE ("expired").
+		//
+		// Deliberate defer — zero-charge audit finding D
+		// (AUDIT-gravity-stripe-zero-charge.md, "Tokens are spent on every page
+		// of a multi-page form"): GF runs payment validation only on the last
+		// page (GFFormsModel/GFPaymentAddOn::is_last_page()), but this filter
+		// runs on every page transition, so multi-page visitors spend a token
+		// per Next click and a brisk clicker can outrun the client re-mint and
+		// hit a hard DUPE reject. Skipping verification on non-final pages
+		// would narrow enforcement (intermediate pages go unscored), which is
+		// a product decision, not a bug fix — the current enforcement-wide
+		// posture is intentionally kept. Revisit only with that decision.
 		$validation_result = $this->score_submission( $validation_result, $form, $form_id, $payment, $strict, $token );
 
 		if ( $precheck ) {
