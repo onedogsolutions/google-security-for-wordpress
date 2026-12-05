@@ -523,7 +523,11 @@
   "M2",
   "M3",
   "M4",
-  "H2"
+  "H2",
+  "L1",
+  "L2",
+  "L3",
+  "L4"
  ],
  "h4_root_cause": {
   "verdict": "by-design",
@@ -561,7 +565,9 @@
   "OQ-1/H4: homepage loads no enterprise.js with key_type=enterprise - intended toggle or regression?",
   "D2: implement claimed hardening features (xmlrpc, REST enumeration, headers, file-edit) and/or correct readme claims",
   "D (GF multipage token spend): deliberate DEFER, product decision needed - validate_submission skips token verification on non-last GFFormDisplay pages; enforcement-wide posture kept; cross-referenced in code comment at the score_submission call in includes/class-gswp-provider-gravity-forms.php",
-  "D3 residual: GF-RP-01/GF-RP-05 remain n/a until real Stripe TEST keys + a browser are provisioned on the sandbox; all other 8 matrix cases ran live with real Google verdicts"
+  "D3 residual: GF-RP-01/GF-RP-05 remain n/a until real Stripe TEST keys + a browser are provisioned on the sandbox; all other 8 matrix cases ran live with real Google verdicts",
+  "PERF-011 (documented-defer, r7): GFUtils::get_field_values does not exist in this tree (0 grep matches for get_field_values/GFUtils) - no memoization target; closed as documented-defer.",
+  "PERF-012 (documented-defer, r7): only gform_get_meta use is GSWP_Provider_Gravity_Forms::annotate() (includes/class-gswp-provider-gravity-forms.php:2039-2053), already early-return guarded and event-driven (payment completed/refunded, not per-submit); deferred per if-in-doubt rule."
  ],
  "approval_gate": {
   "status": "awaiting_user_approval",
@@ -794,6 +800,55 @@
     "php_l": "pass on all 4 changed PHP files",
     "form1": "contact form untouched; dumps created 0 entries on it (validation fails on required fields by design)"
    }
+  },
+  {
+   "round": 7,
+   "date": "2026-12-05",
+   "findings": [
+    "L1",
+    "L2",
+    "L3",
+    "L4"
+   ],
+   "files": [
+    "includes/class-gswp-verifier.php",
+    "includes/class-gswp-log.php",
+    "includes/class-gswp-client-ip.php",
+    "google-security-for-wordpress.php",
+    ".distignore",
+    "tests/local/log-l2-harness.php",
+    "AUDIT_STATE.json"
+   ],
+   "fixes": {
+    "L1": "GSWP_Verifier local one-use token stamp: after a scored Google admit (score>=threshold or fraud-override admit; never fail-open per M2) stamps transient gswp_tok_used_<sha256(token)[0:32]> TTL 900s (gswp_token_replay_cache_ttl filter, <=0 disables) storing only marker array('t'=>time()) - no raw token, no user id (grep proved zero token strings in wp_options). A later verify_token of the stamped token from a fresh instance returns Google's DUPE shape verbatim (recaptcha_expired 'Anti-spam verification expired') with 0 Google calls, checked ONLY after the request-scoped token_cache so per-request double-validation still returns the memoized pass+score. Entry-point audit (login xootix powerpack beaver comments cf7 ff gf ws-form account-defender + two-factor): NO legitimate cross-request same-token re-verify exists - 2FA never verifies a recaptcha token; providers re-post replay stored precheck/failed verdicts BEFORE verify_token; GF Stripe 3DS completion redeems the precheck verdict first; and by Google's single-use rule an admitted token could not re-verify successfully cross-request today either (it gets DUPE), so local refusal is verdict-identical. Google DUPE/EXPIRED remains the authority.",
+    "L2": "GSWP_Log tail: public API/format/50-cap/autoload=false unchanged; appends now batch in a static, persisted once via register_shutdown_function + immediate flush on (a) error level, (b) batch size itself reaching TAIL_MAX (deliberately NOT stored+batch>cap: the cap-pinned store is the common state and per-line rewrites there are exactly the cost being removed - final stored content identical, verified), (c) while gswp_refresh_cdn_ips/gswp_alerts_digest_event run (begin_immediate hooked prio 0 in main file). Ordering preserved; tail()/clear() flush first so in-request readers see their lines; read_tail() now decodes a JSON-string stored value instead of silently zeroing it. Pre-existing unlocked read-modify-write race kept and documented in-code (no new locks).",
+    "L2_format_mystery": "RESOLVED, no mystery: the option has ALWAYS been written as a PHP array via update_option (only commit fa55b47 ever touched the writer) - DB stores core's serialization (option_value first bytes a:50:{i:0;a:3:{s:4:\"time\"...) and get_option returns ARRAY by design; 'object cache string' is core's own options-group cache holding the serialized form until get_option unserializes. No JSON writer ever existed; the 'JSON option' premise was wrong. Readers hardened anyway (is_array ? x : json_decode) so an external JSON value can no longer be silently discarded.",
+    "L3": ".distignore += AUDIT-*.md, AUDIT_*.md, AUDIT_STATE.json, build/, dist/, *.zip, .agent-teams/ (PLAN-*.md/STATE.md already present; AUDIT_* catches underscore variants). rsync --exclude-from=.distignore simulation of a tracked tree ships only assets/, includes/, the main file, readme.txt, uninstall.php: 0 AUDIT/PLAN/STATE/zip/build/dist entries. Deploy zip asserted 0 matches pre-upload. Readme/changelog half landed in round 5; packaging-only diff here.",
+    "L4": "Autoload trim (evidence pass): 74 autoloaded gswp rows / 3006 B; classification greps over every option - thresholds/toggles/keys/pd/2fa/conflict/db_version are read on the login/register/checkout/enqueue request path (kept); only the CDN family is late/admin-only: gswp_cdn_ips_quiccloud 2329 B + gswp_cdn_ips_cloudflare 356 B (read lazily in trusted_proxies() when the toggle is on - SELECT only when actually resolved), gswp_cdn_etag_cloudflare 32 B (refresh-only), gswp_cdn_last_refresh 23 B (admin/REST settings payload). All four: write sites now pass autoload=false (fresh installs correct at insert) + GSWP_Client_IP::trim_autoload() hooked init prio 99, admin-only, static-guarded, ONE bounded prepared query listing still-flagged keys, then a single-column autoload UPDATE per flagged row + per-option cache and alloptions invalidation; converges in one admin request on every supported WP (update_option 3rd arg cannot change autoload on pre-6.6 existing rows - would have rewritten the value every admin request forever without converging). No upgrade hook, no per-frontend-request write (no-op proven outside admin)."
+   },
+   "deferred": {
+    "PERF-011": "documented-defer (r7 relocate pass): GFUtils::get_field_values does not exist anywhere in the tree (grep get_field_values + GFUtils across includes/ + main = 0 code matches); no memoization target exists - original raw finding cited a helper this repo never had.",
+    "PERF-012": "documented-defer (r7 relocate pass): the only gform_get_meta sites are GSWP_Provider_Gravity_Forms::annotate() includes/class-gswp-provider-gravity-forms.php:2039-2053 - already early-return guarded (entry_id, function_exists, META_ANNOTATED done-flag) and event-driven (payment_completed/refunded, not per-submit); a meta-cache guard would save <=1 indexed read per payment event. Not trivially safe to cache GF meta per-request; left alone per 'if in doubt, defer'."
+   },
+   "local_checks": {
+    "php_l": "pass (verifier, log, client-ip, main file; harness runs on CLI)",
+    "php74_compat": "array() syntax only; no ?->/match/fn/named args/promotion; sniff over added diff lines clean",
+    "log_harness": "tests/local/log-l2-harness.php 7 scenarios vs real class with faked options API: warnings batch (0 writes) + shutdown flush persists in order; error flushes A,B,C on the spot; tail() sees queued batch; 60-line burst trims to last 50 (n11..n60) with cap-size trigger firing; store pinned at 50 appends 9 with ZERO early writes then final content p10..q9 (the L2 win on busy sites); JSON-string store decoded not zeroed; begin_immediate persists per-line; clear drops batch and shutdown flush is a no-op after clear",
+    "distignore_simulation": "rsync --exclude-from=.distignore over tracked tree -> only shipped plugin files, 0 audit artifacts"
+   },
+   "sandbox_checks": {
+    "deploy": "runbook v3 novamira CLI; 49 files, prefix kept, zip unlinked post-extract, opcache_reset; dest md5s == HEAD for all 4 changed PHP files (log.php redeployed once after rebase fixup, md5 d789e9b8 verified == local)",
+    "L1_admit_stamps": "canned Google 200 valid 0.9 verify_token -> true, transient stamped, key==sha256[0:32] 46-char, TTL exactly 900s, raw token absent from ALL wp_options rows (name+value LIKE)",
+    "L1_replay": "same token, new GSWP_Verifier instance, Google call hard-blocked -> WP_Error recaptcha_expired (Google DUPE shape) with 0 egress; same-request repeat on the SAME instance -> memoized true with score 0.8 restored, 1 egress total",
+    "L1_no_stamp_on": "Google valid=false EXPIRED (recaptcha_expired), low-score 0.1 (recaptcha_low_score), fail-open HTTP 403 (returned true per M2) -> all three NOT stamped; TTL filter 0 -> admit with no stamp; all probe transients + config-error transient deleted (0 rows matching r7/gswp_tok_used_ remain)",
+    "L2_live": "2 warnings on the cap-pinned production tail: option byte-identical until force; error flushed A,B,C in order with levels; tail(1) newest-first; JSON-string store preserved through warning+read; cron begin_immediate hooked on both hooks; warnings-only request persisted via shutdown flush across the NEXT request (probe entries later scrubbed)",
+    "L4_before_after": "autoload site-wide 147207 B -> 144467 B immediately after trim (delta 2740 = exactly the CDN family; final steady read 144305 incl. unrelated WP churn); gswp_* autoloaded 3006 B/74 rows -> 265 B/70 rows; all four flags 'no'; values intact (2329/356 B) and cdn_ranges('quiccloud')=153 ranges post-flip; toggle ON live call: trusted_proxies() 0 -> 22 with sampled Cloudflare ranges merged, toggle restored to absent; non-admin call = guaranteed no-op; hook registered at init 99",
+    "early_paths": "home 200 + wp-login 200 (curl and in-process); wp-login POST with real browser cookie jar + garbage g-recaptcha-response -> REAL Google enterprise assessment logged server-side (context=wp_login expected_action=login invalidReason: MALFORMED, masked site key 6LedwC…9yKU) and login refused with the site's generic anti-enumeration message - early-path options + verify chain intact; garbage token not stamped",
+    "health": "debug.log absent; no server-side deploy zip; probe options/transients/toggle scrubbed; production log tail now 45 entries (5 r7 artifacts removed; a handful of oldest warning lines were cap-trimmed by the probes' appends - log-content-only loss, disclosed)",
+    "log_tail_mystery_cause": "PHP serialization by core: update_option(array) stores the serialized string (DB first bytes a:50:{i:0;a:3:{s:4:\"time\"...) and get_option returns the array - the round-3 probe saw ARRAY because that IS the format; no pre-existing array option, no dropin anomaly (options-group cache holds the serialized string exactly as core does), no old JSON writer (single-commit writer history). Readers are JSON-tolerant now regardless."
+   },
+   "deploy_notes": "local-only branch, 4 commits + this state commit; L2 fixup (cap trigger semantics: batch-size, not store+batch) squashed via autosquash before deploy; both deploys verified md5",
+   "commit_hash": "fe98945 L1; ed9487b L2; 7e45088 L3; 47e8b2b L4; this file in chore(audit) round 7 state commit"
   }
  ],
  "r6_prep": {
