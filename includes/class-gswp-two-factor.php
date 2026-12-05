@@ -800,7 +800,10 @@ class GSWP_Two_Factor {
 		$raw  = base64_decode( substr( $stored, strlen( self::SECRET_PREFIX ) + 1 ), true );
 
 		if ( 's' === $algo ) {
-			if ( ! is_string( $raw ) || strlen( $raw ) <= SODIUM_CRYPTO_SECRETBOX_NONCEBYTES || ! function_exists( 'sodium_crypto_secretbox_open' ) ) {
+			// Engine/constant availability MUST be checked before the
+			// constant is evaluated: on PHP 8 an undefined-constant read in
+			// a later || operand still throws (adversarial review P4-1).
+			if ( ! function_exists( 'sodium_crypto_secretbox_open' ) || ! defined( 'SODIUM_CRYPTO_SECRETBOX_NONCEBYTES' ) || ! is_string( $raw ) || strlen( $raw ) <= SODIUM_CRYPTO_SECRETBOX_NONCEBYTES ) {
 				return ''; // Malformed envelope or engine gone — fail closed.
 			}
 			$plain = sodium_crypto_secretbox_open( substr( $raw, SODIUM_CRYPTO_SECRETBOX_NONCEBYTES ), substr( $raw, 0, SODIUM_CRYPTO_SECRETBOX_NONCEBYTES ), self::secret_key() );
@@ -834,7 +837,21 @@ class GSWP_Two_Factor {
 	 * @return string
 	 */
 	private static function get_user_secret( $user_id, $meta ) {
-		return self::decrypt_secret( (string) get_user_meta( $user_id, $meta, true ) );
+		$stored = (string) get_user_meta( $user_id, $meta, true );
+		$plain  = self::decrypt_secret( $stored );
+		if ( '' === $plain && self::secret_is_encrypted( $stored ) ) {
+			// A present envelope that fails authentication means a rotated
+			// salt, a cloned usermeta row, or tampering: verification is
+			// fail-closed, but authentication strength silently drops for
+			// non-enforced users, so the operator must be able to see it
+			// (adversarial review P4-3). Once per user per request.
+			static $warned = array();
+			if ( ! isset( $warned[ $user_id ] ) && class_exists( 'GSWP_Log' ) ) {
+				$warned[ $user_id ] = true;
+				GSWP_Log::warning( sprintf( '2FA: stored secret for user %d failed envelope authentication (rotated salts, cloned database, or tampering) - that user must re-enrol from their profile before the second factor works again.', (int) $user_id ) );
+			}
+		}
+		return $plain;
 	}
 
 	/**
