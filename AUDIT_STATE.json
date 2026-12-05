@@ -517,7 +517,9 @@
       "final_id": null
     }
   ],
-  "completed_ids": [],
+  "completed_ids": [
+    "M2"
+  ],
   "deferred_ids": [],
   "gf_stripe_regression_matrix": {
     "GF-ZC-01_zero_dollar_total_protected": "pending",
@@ -582,5 +584,49 @@
     "notes": "build/ (React UI) is git-ignored and NOT shipped by deploy; server keeps existing build. Do not add settings that require new React UI fields without a PHP-rendered fallback; prefer filters/constants for new knobs. deploy writes files one-by-one; ~12ms."
   },
   "audit_rounds": [],
-  "rounds_log": []
+  "rounds_log": [
+    {
+      "round": 1,
+      "date": "2026-12-04T23:31:35-06:00",
+      "findings": [
+        "M2"
+      ],
+      "files": [
+        "includes/class-gswp-verifier.php",
+        "includes/class-gswp-rest-api.php",
+        "AUDIT_STATE.json"
+      ],
+      "local_checks": {
+        "php_l": "pass",
+        "php74_compat": "no nullsafe/enums/readonly/named args in new code"
+      },
+      "sandbox_checks": {
+        "baseline": "debug.log absent; gswp_log_tail at 50-cap; home+wp-login 200",
+        "live_fail_open": "bad gswp_gcp_api_key + public verify_token -> real Google non-200 -> returned true; transient gswp_config_error set type=enterprise_assessment, 169-char detail w/ HTTP status, contains NEITHER real nor test key",
+        "strict_filter": "gswp_fail_open_on_config_error=false -> WP_Error recaptcha_config_error",
+        "admin_notice": "captured admin_notices under user 1 contains gswp-config-error-notice, escaped, no secrets; gone after delete_transient",
+        "diagnose": "rest_do_request POST /gswp/v1/diagnose as user 1 -> config_error.status=error/type=enterprise_assessment, no secret in body; final run status=ok after transient delete",
+        "restore": "option restored in same execute-php call; home+wp-login 200; debug.log absent; 2 warning lines in log tail; only pre-existing bb-plugin warnings in errors array (none from gswp)",
+        "normal_path": "real key + bogus token -> 200-from-Google invalid-token path (recaptcha_failed), transient NOT stamped; absent after delete",
+        "notice_dismiss": "not exercised live (needs real admin GET with nonce); implemented per GSWP_Loader_Notices pattern, statically reviewed"
+      },
+      "commit_hash": "59832defc9b456fdd73ef37d4c99870d0007cfe4",
+      "deploy_notes": "runbook zip -d pattern 'AUDIT-*' misses the tracked AUDIT_REPORT.md/AUDIT_STATE.json (underscore) - added AUDIT_* pattern; runbook step-5 dest WP_PLUGIN_DIR.'/'.relpath must KEEP the google-security-for-wordpress/ prefix - a prefix-stripped first extract scattered 47 files into wp-content/plugins/ root, all removed, site untouched (verified before cleanup), redeployed correctly with prefix kept + opcache_reset; server zip deleted after extract"
+    }
+  ],
+  "r6_prep": {
+    "stripe_addon_version": "7.0.1",
+    "validation_priority_findings": [
+      "gravityforms/includes/addon/class-gf-payment-addon.php:220 -> add_filter('gform_validation', maybe_validate, 20, 2)  # Stripe A/O inherits; NOT prio 5 as raw claim said",
+      "same prio-20 tie as gswp provider registration (includes/class-gswp-provider-gravity-forms.php:917) -> execution order decided by registration order; must verify gswp runs before maybe_validate",
+      "deprecated payment-element flow sets is_valid=true at prio 1000 to bypass second validation pass (class-gf-payment-element-submission.php:365)",
+      "gswp provider has pre-submit-check detection at :1403 and double-pass awareness at :1137"
+    ],
+    "r6_tasks": [
+      "read GFPaymentAddon::maybe_validate to confirm what runs at prio 20 (intent creation vs token capture) and whether is_valid=false short-circuits it",
+      "ensure Fraud Defense runs BEFORE Stripe validation regardless of registration order (e.g. prio 10-15 with idempotency + pre-submit pass handling)",
+      "implement PLAN-gf-stripe-repost-replay bridge for multi-pass/3DS",
+      "build $0 fixtures; D3b matrix"
+    ]
+  }
 }
