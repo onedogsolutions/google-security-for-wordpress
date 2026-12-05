@@ -350,6 +350,11 @@ class GSWP_Recaptcha_Loader {
 	 * Loaders carrying a *different* key are left alone here; resolving those
 	 * is the Conflict Guard's business (and is reported as a conflict).
 	 *
+	 * Our own handle's surviving tag also gains the configured non-blocking
+	 * load strategy attribute (see script_strategy()); tags this filter
+	 * merely passes through from other plugins are returned exactly as their
+	 * owners emitted them.
+	 *
 	 * @param string $tag    The full script tag.
 	 * @param string $handle The script handle.
 	 * @param string $src    The script source URL.
@@ -391,7 +396,82 @@ class GSWP_Recaptcha_Loader {
 			self::$family_conflict = $key;
 		}
 
+		// Non-blocking load, same code path as the dedup above: this class
+		// controls the tag it returns for its own handle, so the strategy
+		// attribute is applied here with an attribute-only string edit rather
+		// than wp_script_attributes(), which does not exist before WP 6.3 and
+		// this plugin supports WP 5.8+. Third-party tags passing through this
+		// filter are left exactly as their owners emitted them.
+		if ( self::HANDLE === $handle ) {
+			$tag = self::add_loader_strategy_attr( $tag );
+		}
+
 		return $tag;
+	}
+
+	/**
+	 * Non-blocking load strategy for this plugin's loader tag.
+	 *
+	 * The consumers all wait for a late API: the shared footer bootstrap
+	 * polls for the API object before it mints anything
+	 * (get_bootstrap_js(): waitForApi(), a bounded 100 ms/10 s poll), the
+	 * wp-login bootstrap uses the same waiter, and the WS Form / Blocks /
+	 * comments / module scripts gate every call through a `typeof grecaptcha`
+	 * guard — so `async` is safe by default.
+	 *
+	 * @return string 'async' (default), 'defer', or '' to load synchronously
+	 *                — the escape hatch for consent managers that must gate
+	 *                the reCAPTCHA request itself. Anything else falls back
+	 *                to 'async'.
+	 */
+	public static function script_strategy() {
+		/**
+		 * Load strategy for this plugin's reCAPTCHA loader tag.
+		 *
+		 * 'async' (default) and 'defer' both keep the loader off the critical
+		 * rendering path. '' restores the historical synchronous tag for
+		 * consent tools that only release the script after a consent decision
+		 * and cannot cope with an already-in-flight request.
+		 *
+		 * @param string $strategy Load strategy. Default 'async'.
+		 */
+		$strategy = apply_filters( 'gswp_loader_script_strategy', 'async' );
+
+		if ( '' === $strategy || 'defer' === $strategy ) {
+			return $strategy;
+		}
+
+		return 'async';
+	}
+
+	/**
+	 * Add the configured load-strategy attribute to a loader script tag.
+	 *
+	 * Attribute-only edit of a tag this class already owns: the boolean
+	 * attribute is inserted directly after `<script `. Idempotent — a tag
+	 * already carrying async or defer is returned unchanged, so the strategy
+	 * filter and an optimizer that adds its own attribute cannot stack.
+	 *
+	 * @param string $tag Full script tag for this plugin's loader handle.
+	 * @return string Tag carrying the strategy attribute, or unchanged when
+	 *                the strategy is '' (sync) or a strategy is present.
+	 */
+	private static function add_loader_strategy_attr( $tag ) {
+		$strategy = self::script_strategy();
+
+		// Nothing to do for the sync escape hatch, or for a string that is
+		// not a plain script tag any more (a later filter owns it).
+		if ( '' === $strategy || 0 !== strpos( $tag, '<script ' ) ) {
+			return $tag;
+		}
+
+		// Already carries a load strategy? A URL cannot match: the needle
+		// must sit between whitespace and whitespace, '>' or '='.
+		if ( preg_match( '/\s(?:async|defer)(?=[\s>=])/i', $tag ) ) {
+			return $tag;
+		}
+
+		return substr_replace( $tag, $strategy . ' ', strlen( '<script ' ), 0 );
 	}
 
 	/**
