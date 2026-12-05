@@ -1,0 +1,571 @@
+{
+  "branch": "audit/security-perf-cleanup",
+  "created_at": "2026-12-04T22:40:00-06:00",
+  "baseline": {
+    "captured_at": "2026-12-05T00:52:00-05:00",
+    "site": "https://test.onedog.solutions",
+    "wordpress": "7.1.5",
+    "php": "8.3.37",
+    "database": "11.8.10-MariaDB",
+    "multisite": false,
+    "wp_debug": false,
+    "debug_log": "absent",
+    "plugin": {
+      "gsw_version": "2.33.0",
+      "gsw_active": true,
+      "key_type": "enterprise",
+      "site_key_configured": true,
+      "gcp_api_key_configured": true,
+      "gcp_project_id_configured": true,
+      "enable_wp_login": true,
+      "enable_login_wc": false,
+      "gf_threshold_options": 4
+    },
+    "form_stack": {
+      "gravityforms": "3.2.3.1",
+      "gf_stripe_addon": "7.0.1",
+      "gf_form_count": 1,
+      "gf_forms": [
+        {
+          "id": 1,
+          "title": "Contact"
+        }
+      ],
+      "gf_stripe_feed_count": 0,
+      "gf_addon_feeds": [
+        {
+          "addon_slug": "gravity-forms-to-fluentcrm",
+          "n": 1
+        }
+      ],
+      "note": "Gravity Forms Stripe Add-On is ACTIVE but NO Stripe feed exists. Paid/3DS repost matrix cases (GF-RP-01..05 partial) need a Stripe test-mode feed with real Stripe TEST keys (user-provided) or documented scope-limit. Zero-dollar + Fraud Defense blocking cases are testable without Stripe API."
+    },
+    "frontend_baseline": {
+      "homepage": {
+        "http": 200,
+        "ms": 259,
+        "enterprise_js_count": 0,
+        "api_js_count": 0,
+        "gswp_scripts": [
+          "assets/js/gswp-2fa-modal.js"
+        ]
+      },
+      "wp_login": {
+        "http": 200,
+        "ms": 168,
+        "enterprise_js_count": 1,
+        "enterprise_tag_async_or_defer": false,
+        "enterprise_tag": "<script src=\"https://www.google.com/recaptcha/enterprise.js?render=SITE_KEY\">",
+        "gswp_scripts": [
+          "assets/js/gswp-2fa-modal.js"
+        ]
+      },
+      "passive_load_assessment_delta": {
+        "method": "gswp_log_tail entry count + assessment-keyword entries before/after homepage+login fetches",
+        "before": 50,
+        "after": 50,
+        "new_assessment_entries": 0,
+        "note": "log_tail is capped at 50 entries; before full at capture, so delta is indicative; assessment-keyword entries in tail: 5/50"
+      }
+    },
+    "db_baseline": {
+      "autoload_total_bytes_on_auto_yes": 146888,
+      "autoload_rows_on_auto_yes": 390,
+      "gswp_options_total": 80,
+      "gswp_options_autoloaded": 66,
+      "gswp_notable_autoloaded": {
+        "gswp_cdn_ips_quiccloud": 2329,
+        "gswp_cdn_ips_cloudflare": 356,
+        "gswp_site_key": 40,
+        "gswp_gcp_api_key": 39
+      },
+      "gswp_nonautoloaded": {
+        "gswp_log_tail": 13488,
+        "injection_logs": "gswp_ff_injection_log, gswp_cf7_injection_log, gswp_gf_injection_log (small)"
+      },
+      "gswp_custom_tables": 0,
+      "gswp_transients": 1,
+      "gswp_cron_hooks": [
+        "gswp_refresh_cdn_ips"
+      ],
+      "gswp_usermeta_keys": [
+        "gswp_2fa_pending_secret (1 user)",
+        "gswp_foreign_recaptcha_dismissed (1)",
+        "gswp_pd_last_check (1)"
+      ]
+    },
+    "open_questions": [
+      "Homepage shows NO enterprise.js although key_type=enterprise and project configured; site-wide frontend loading expected for score-based/Universal keys - confirm intended toggle in code audit",
+      "wp-login enterprise.js tag has NO async/defer (blocking load)",
+      "GF+Stripe regression matrix blocked on Stripe test feed creation (needs Stripe TEST API keys from user)"
+    ]
+  },
+  "findings": [
+    {
+      "raw_id": "AUTH-001",
+      "verdict": "refuted_as_written(M1 aspect real)",
+      "final_id": "M1"
+    },
+    {
+      "raw_id": "AUTH-002",
+      "verdict": "adjusted",
+      "final_id": "M1"
+    },
+    {
+      "raw_id": "AUTH-003",
+      "verdict": "adjusted",
+      "final_id": "M3"
+    },
+    {
+      "raw_id": "AUTH-004",
+      "verdict": "refuted",
+      "final_id": "M3"
+    },
+    {
+      "raw_id": "AUTH-005",
+      "verdict": "refuted",
+      "final_id": null
+    },
+    {
+      "raw_id": "AUTH-006",
+      "verdict": "refuted",
+      "final_id": null
+    },
+    {
+      "raw_id": "AUTH-007",
+      "verdict": "refuted",
+      "final_id": null
+    },
+    {
+      "raw_id": "AUTH-008",
+      "verdict": "refuted",
+      "final_id": null
+    },
+    {
+      "raw_id": "AUTH-009",
+      "verdict": "refuted",
+      "final_id": null
+    },
+    {
+      "raw_id": "AUTH-010",
+      "verdict": "refuted",
+      "final_id": null
+    },
+    {
+      "raw_id": "AUTH-011",
+      "verdict": "verified_ok",
+      "final_id": null
+    },
+    {
+      "raw_id": "FRAUD-001",
+      "verdict": "refuted",
+      "final_id": null
+    },
+    {
+      "raw_id": "FRAUD-002",
+      "verdict": "refuted",
+      "final_id": null
+    },
+    {
+      "raw_id": "FRAUD-003",
+      "verdict": "refuted",
+      "final_id": null
+    },
+    {
+      "raw_id": "FRAUD-004",
+      "verdict": "refuted_as_written(H2 stands on other evidence)",
+      "final_id": "H2"
+    },
+    {
+      "raw_id": "FRAUD-005",
+      "verdict": "refuted",
+      "final_id": null
+    },
+    {
+      "raw_id": "FRAUD-006",
+      "verdict": "refuted",
+      "final_id": null
+    },
+    {
+      "raw_id": "FRAUD-007",
+      "verdict": "refuted",
+      "final_id": null
+    },
+    {
+      "raw_id": "FRAUD-008",
+      "verdict": "refuted",
+      "final_id": null
+    },
+    {
+      "raw_id": "FRAUD-009",
+      "verdict": "refuted",
+      "final_id": null
+    },
+    {
+      "raw_id": "FRAUD-010",
+      "verdict": "refuted",
+      "final_id": null
+    },
+    {
+      "raw_id": "FRAUD-011",
+      "verdict": "refuted",
+      "final_id": null
+    },
+    {
+      "raw_id": "FRAUD-012",
+      "verdict": "adjusted",
+      "final_id": "M2"
+    },
+    {
+      "raw_id": "FRAUD-013",
+      "verdict": "downgraded",
+      "final_id": "L1"
+    },
+    {
+      "raw_id": "FRAUD-014",
+      "verdict": "withdrawn",
+      "final_id": null
+    },
+    {
+      "raw_id": "FRAUD-015",
+      "verdict": "refuted",
+      "final_id": null
+    },
+    {
+      "raw_id": "FRAUD-016",
+      "verdict": "refuted",
+      "final_id": null
+    },
+    {
+      "raw_id": "FRAUD-017",
+      "verdict": "refuted",
+      "final_id": null
+    },
+    {
+      "raw_id": "FRAUD-018",
+      "verdict": "refuted",
+      "final_id": null
+    },
+    {
+      "raw_id": "FRAUD-019",
+      "verdict": "refuted",
+      "final_id": null
+    },
+    {
+      "raw_id": "FRAUD-020",
+      "verdict": "confirmed",
+      "final_id": "H1"
+    },
+    {
+      "raw_id": "FRAUD-021",
+      "verdict": "confirmed",
+      "final_id": "H1"
+    },
+    {
+      "raw_id": "FRAUD-022",
+      "verdict": "confirmed",
+      "final_id": "H1"
+    },
+    {
+      "raw_id": "FRAUD-023",
+      "verdict": "confirmed",
+      "final_id": "H1"
+    },
+    {
+      "raw_id": "FRAUD-024",
+      "verdict": "refuted",
+      "final_id": null
+    },
+    {
+      "raw_id": "FRAUD-025",
+      "verdict": "refuted",
+      "final_id": null
+    },
+    {
+      "raw_id": "FRAUD-026",
+      "verdict": "refuted",
+      "final_id": null
+    },
+    {
+      "raw_id": "FRAUD-027",
+      "verdict": "refuted",
+      "final_id": null
+    },
+    {
+      "raw_id": "FRAUD-028",
+      "verdict": "refuted",
+      "final_id": null
+    },
+    {
+      "raw_id": "FRAUD-029",
+      "verdict": "to_verify",
+      "final_id": "L3"
+    },
+    {
+      "raw_id": "FRAUD-030",
+      "verdict": "refuted",
+      "final_id": null
+    },
+    {
+      "raw_id": "FRAUD-031",
+      "verdict": "verified_ok",
+      "final_id": null
+    },
+    {
+      "raw_id": "FRAUD-032",
+      "verdict": "verified_ok",
+      "final_id": null
+    },
+    {
+      "raw_id": "PERF-001",
+      "verdict": "adjusted",
+      "final_id": "H3"
+    },
+    {
+      "raw_id": "PERF-002",
+      "verdict": "refuted",
+      "final_id": null
+    },
+    {
+      "raw_id": "PERF-003",
+      "verdict": "refuted",
+      "final_id": null
+    },
+    {
+      "raw_id": "PERF-004",
+      "verdict": "refuted",
+      "final_id": null
+    },
+    {
+      "raw_id": "PERF-005",
+      "verdict": "refuted",
+      "final_id": null
+    },
+    {
+      "raw_id": "PERF-006",
+      "verdict": "refuted",
+      "final_id": null
+    },
+    {
+      "raw_id": "PERF-007",
+      "verdict": "refuted",
+      "final_id": null
+    },
+    {
+      "raw_id": "PERF-008",
+      "verdict": "refuted",
+      "final_id": null
+    },
+    {
+      "raw_id": "PERF-009",
+      "verdict": "confirmed",
+      "final_id": "L2"
+    },
+    {
+      "raw_id": "PERF-010",
+      "verdict": "confirmed",
+      "final_id": "H1"
+    },
+    {
+      "raw_id": "PERF-011",
+      "verdict": "to_verify",
+      "final_id": "L4"
+    },
+    {
+      "raw_id": "PERF-012",
+      "verdict": "to_verify",
+      "final_id": "L4"
+    },
+    {
+      "raw_id": "PERF-013",
+      "verdict": "refuted",
+      "final_id": null
+    },
+    {
+      "raw_id": "PERF-014",
+      "verdict": "refuted",
+      "final_id": null
+    },
+    {
+      "raw_id": "PERF-015",
+      "verdict": "to_verify",
+      "final_id": "L4"
+    },
+    {
+      "raw_id": "PERF-016",
+      "verdict": "to_verify",
+      "final_id": "L4"
+    },
+    {
+      "raw_id": "HYG-013",
+      "verdict": "refuted",
+      "final_id": null
+    },
+    {
+      "raw_id": "HYG-014",
+      "verdict": "refuted",
+      "final_id": null
+    },
+    {
+      "raw_id": "HYG-015",
+      "verdict": "refuted",
+      "final_id": null
+    },
+    {
+      "raw_id": "HYG-016",
+      "verdict": "refuted",
+      "final_id": null
+    },
+    {
+      "raw_id": "HYG-017",
+      "verdict": "refuted",
+      "final_id": null
+    },
+    {
+      "raw_id": "HYG-018",
+      "verdict": "refuted",
+      "final_id": null
+    },
+    {
+      "raw_id": "HYG-019",
+      "verdict": "to_verify",
+      "final_id": "L3"
+    },
+    {
+      "raw_id": "HYG-020",
+      "verdict": "adjusted",
+      "final_id": "H3"
+    },
+    {
+      "raw_id": "HYG-021",
+      "verdict": "refuted",
+      "final_id": null
+    },
+    {
+      "raw_id": "HYG-022",
+      "verdict": "confirmed",
+      "final_id": "L3"
+    },
+    {
+      "raw_id": "HYG-023",
+      "verdict": "refuted",
+      "final_id": null
+    },
+    {
+      "raw_id": "HYG-024",
+      "verdict": "refuted",
+      "final_id": null
+    },
+    {
+      "raw_id": "HYG-025",
+      "verdict": "refuted",
+      "final_id": null
+    },
+    {
+      "raw_id": "HYG-026",
+      "verdict": "refuted",
+      "final_id": null
+    },
+    {
+      "raw_id": "HYG-027",
+      "verdict": "self_retracted",
+      "final_id": null
+    },
+    {
+      "raw_id": "HYG-028",
+      "verdict": "refuted",
+      "final_id": null
+    },
+    {
+      "raw_id": "HYG-029",
+      "verdict": "refuted",
+      "final_id": null
+    },
+    {
+      "raw_id": "HYG-030",
+      "verdict": "refuted",
+      "final_id": null
+    },
+    {
+      "raw_id": "HYG-031",
+      "verdict": "refuted",
+      "final_id": null
+    },
+    {
+      "raw_id": "HYG-032",
+      "verdict": "adjusted",
+      "final_id": "M4"
+    },
+    {
+      "raw_id": "HYG-033",
+      "verdict": "refuted",
+      "final_id": null
+    },
+    {
+      "raw_id": "HYG-035",
+      "verdict": "refuted",
+      "final_id": null
+    },
+    {
+      "raw_id": "HYG-036",
+      "verdict": "refuted",
+      "final_id": null
+    },
+    {
+      "raw_id": "HYG-037",
+      "verdict": "refuted",
+      "final_id": null
+    }
+  ],
+  "completed_ids": [],
+  "deferred_ids": [],
+  "gf_stripe_regression_matrix": {
+    "GF-ZC-01_zero_dollar_total_protected": "pending",
+    "GF-ZC-02_zero_dollar_coupon_no_stripe_intent": "pending",
+    "GF-ZC-03_zero_dollar_missing_or_invalid_token_blocked": "pending",
+    "GF-RP-01_legit_stripe_payment_and_3ds_repost": "pending",
+    "GF-RP-02_exact_post_replay_same_token_blocked": "pending",
+    "GF-RP-03_reused_token_altered_payload_blocked": "pending",
+    "GF-RP-04_blocked_before_stripe_api_call": "pending",
+    "GF-RP-05_validation_or_decline_retry_refreshes_token": "pending",
+    "GF-RP-06_ajax_and_multipage_no_double_consume": "pending",
+    "GF-RP-07_repost_bridge_expires_and_single_use": "pending"
+  },
+  "triage_summary": {
+    "raw": 83,
+    "refuted_or_retracted": 60,
+    "confirmed_or_adjusted": 14,
+    "to_verify": 6,
+    "verified_ok": 3,
+    "final_counts": {
+      "CRITICAL": 0,
+      "HIGH": 4,
+      "MEDIUM": 4,
+      "LOW": 4
+    }
+  },
+  "open_questions": [
+    "OQ-1/H4: homepage loads no enterprise.js with key_type=enterprise - intended toggle or regression?",
+    "D2: implement claimed hardening features (xmlrpc, REST enumeration, headers, file-edit) and/or correct readme claims",
+    "D3a/D3b: Stripe TEST keys needed for full 10-case GF+Stripe matrix, else documented scope-limit"
+  ],
+  "approval_gate": {
+    "status": "awaiting_user_approval",
+    "phase3_edits_started": false,
+    "report_version": "final-2026-12-05"
+  },
+  "final_findings": {
+    "H1": "HIGH readme-vs-code claims gap",
+    "H2": "HIGH GF/Stripe ordering unproven; PLAN bridge unimplemented",
+    "H3": "HIGH enterprise.js sync load",
+    "H4": "HIGH homepage loads no Fraud Defense loader (root-cause first)",
+    "M1": "MED app-password 2FA bypass default-off (by design)",
+    "M2": "MED silent fail-open on config errors",
+    "M3": "MED TOTP secrets plaintext",
+    "M4": "MED no uninstall cleanup at all",
+    "L1": "LOW local one-use token cache",
+    "L2": "LOW log-tail write per line",
+    "L3": "LOW distignore/readme pass",
+    "L4": "LOW autoload trim + micro-perf to_verify"
+  }
+}
