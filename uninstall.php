@@ -147,6 +147,13 @@ if ( ! function_exists( 'gswp_uninstall_run' ) ) {
 		$meta_like    = $wpdb->esc_like( 'gswp_' ) . '%';
 
 		// On a network, clean every blog; the current one needs no switch.
+		// Note (P4-6): a SITE-level delete of the plugin file removes the
+		// shared code for the whole network, so sweeping every blog matches
+		// WP's own file-deletion semantics. Per-blog keep-data is honored
+		// inside the loop, but usermeta is network-wide: one blog without a
+		// keep flag can still clear 2FA meta that a keeping blog would have
+		// retained. Set gswp_uninstall_keep_data on any blog you want
+		// protected before deleting, or network-detect first.
 		$switch = is_multisite();
 		$blogs  = array( get_current_blog_id() );
 		if ( $switch ) {
