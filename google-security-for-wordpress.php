@@ -471,6 +471,13 @@ function gswp_backfill_2fa_origin() {
 add_action( 'init', array( 'GSWP_Client_IP', 'schedule_cdn_refresh' ) );
 add_action( GSWP_Client_IP::CDN_REFRESH_HOOK, array( 'GSWP_Client_IP', 'refresh_cdn_ips' ) );
 
+// While one of this plugin's own cron events runs, log-tail appends
+// persist on the spot instead of waiting for the request-batched flush
+// (GSWP_Log L2) — a background run that fatals must not take its queued
+// log with it. Priority 0 so the flag is up before the handlers below.
+add_action( GSWP_Client_IP::CDN_REFRESH_HOOK, array( 'GSWP_Log', 'begin_immediate' ), 0 );
+add_action( GSWP_Alerts::DIGEST_HOOK, array( 'GSWP_Log', 'begin_immediate' ), 0 );
+
 /**
  * Initialize the plugin classes.
  */
