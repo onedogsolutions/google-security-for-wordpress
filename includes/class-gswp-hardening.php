@@ -20,11 +20,17 @@
  *                 object is constructed. Use this when you do not run any
  *                 XML-RPC consumer (Jetpack, mobile apps, external pingbacks).
  * 2. User-enumeration     — option gswp_block_user_enumeration ('1'/'0').
- *    closure              For logged-out visitors, /wp-json/wp/v2/users and
- *                         /wp-json/wp/v2/users/{id} return 403 (the single
- *                         user route leaks the same data as the collection),
- *                         and ?author=N / ?author_name=slug render the 404
- *                         template. Users with list_users are never affected.
+ *    closure              /wp-json/wp/v2/users and /wp-json/wp/v2/users/{id}
+ *                         return 403 for every user WITHOUT the list_users
+ *                         capability (logged-out visitors AND logged-in
+ *                         subscribers — the single user route leaks the same
+ *                         data as the collection), and ?author=N /
+ *                         ?author_name=slug render the 404 template for
+ *                         logged-out visitors only. Users with list_users
+ *                         are never affected. Front-end integrations that
+ *                         resolve author display names through the users
+ *                         route with a logged-in subscriber must whitelist
+ *                         (filter) or leave this off.
  * 3. Header hygiene       — option gswp_header_hygiene ('1'/'0'). On the
  *    (front end)          front end only, removes the generator tag, the
  *                         RSD and wlwmanifest links, the shortlink tag and
@@ -249,6 +255,17 @@ class GSWP_Hardening {
 			return $result;
 		}
 
+		/**
+		 * Per-request exemption for the users-route guard (front-end code
+		 * that legitimately resolves display names for subscribers).
+		 *
+		 * @param bool              $allow   False = refuse (default while the feature is on).
+		 * @param WP_REST_Request   $request The incoming users-route request.
+		 */
+		if ( apply_filters( 'gswp_hardening_allow_user_route', false, $request ) ) {
+			return $result;
+		}
+
 		return new WP_Error(
 			'gswp_forbidden',
 			__( 'This endpoint is disabled on this site.', 'google-security-for-wordpress' ),
@@ -411,9 +428,9 @@ class GSWP_Hardening {
 				<h3><?php esc_html_e( 'User enumeration', 'google-security-for-wordpress' ); ?></h3>
 				<label style="display:block;margin:6px 0;">
 					<input type="checkbox" name="block_user_enumeration" value="1" <?php checked( $enum_on ); ?>>
-					<strong><?php esc_html_e( 'Block author/username enumeration', 'google-security-for-wordpress' ); ?></strong> — <?php esc_html_e( 'Logged-out visitors get 403 on /wp-json/wp/v2/users (collection and single) and a 404 page for ?author= archives. Users with the list_users capability are never affected.', 'google-security-for-wordpress' ); ?>
+					<strong><?php esc_html_e( 'Block author/username enumeration', 'google-security-for-wordpress' ); ?></strong> — <?php esc_html_e( 'Anyone without the list_users capability (logged-out visitors and logged-in subscribers) gets 403 on /wp-json/wp/v2/users (collection and single); logged-out visitors get a 404 page for ?author= archives. Users with list_users are never affected.', 'google-security-for-wordpress' ); ?>
 				</label>
-				<p class="description" style="color:#b32d2e;"><?php esc_html_e( 'Warning: also returns 404 for front-end author archives (example.com/author/name) to logged-out visitors. Turn this off if you publish author pages on purpose.', 'google-security-for-wordpress' ); ?></p>
+				<p class="description" style="color:#b32d2e;"><?php esc_html_e( 'Warning: also returns 404 for front-end author archives (example.com/author/name) to logged-out visitors, and refuses subscriber-authenticated front-end code that looks users up via /wp/v2/users. Turn this off if you publish author pages on purpose or rely on such lookups.', 'google-security-for-wordpress' ); ?></p>
 				<?php if ( $locked['enum'] ) : ?>
 					<p class="description"><?php esc_html_e( 'Overridden: the GSWP_BLOCK_USER_ENUMERATION constant is set and wins over this form.', 'google-security-for-wordpress' ); ?></p>
 				<?php endif; ?>
