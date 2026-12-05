@@ -206,6 +206,7 @@ class GSWP_Rest_Api {
 		$results = array(
 			'timestamp'      => gmdate( 'Y-m-d H:i:s' ) . ' UTC',
 			'configuration'  => $this->diagnose_configuration(),
+			'config_error'   => $this->diagnose_config_error(),
 			'connectivity'   => $this->diagnose_connectivity(),
 			'account_defender' => $this->diagnose_account_defender(),
 			'transaction_defense' => $this->diagnose_transaction_defense(),
@@ -402,6 +403,37 @@ class GSWP_Rest_Api {
 		return array(
 			'ok'     => $all_ok,
 			'checks' => $checks,
+		);
+	}
+
+	/**
+	 * Surface the most recent config-error fail-open, while it is fresh.
+	 *
+	 * The verifier fails open on credential/config errors (bad secret, bad
+	 * GCP API key or project ID, Enterprise API disabled) so a misconfiguration
+	 * never blocks every visitor. That is safe only if the operator actually
+	 * finds out, so this reports the short-lived record the verifier stamps at
+	 * those decision points. It carries only a non-revealing error type and a
+	 * Google message scrubbed of any key material — never a secret value.
+	 *
+	 * @return array Config-error status.
+	 */
+	private function diagnose_config_error() {
+		$error = GSWP_Verifier::stored_config_error();
+
+		if ( null === $error ) {
+			return array(
+				'status'  => 'ok',
+				'message' => __( 'No recent configuration errors: the last verification failures were not credential/config problems.', 'google-security-for-wordpress' ),
+			);
+		}
+
+		return array(
+			'status' => 'error',
+			'type'   => (string) $error['type'],
+			'detail' => isset( $error['detail'] ) ? (string) $error['detail'] : '',
+			'time'   => gmdate( 'Y-m-d H:i:s', (int) $error['time'] ) . ' UTC',
+			'message' => __( 'A verification request recently failed with a credential/config error and was failed open (allowed through) so visitors were not blocked. Check the reCAPTCHA keys and GCP project settings; this signal clears on its own about 15 minutes after the last occurrence.', 'google-security-for-wordpress' ),
 		);
 	}
 
