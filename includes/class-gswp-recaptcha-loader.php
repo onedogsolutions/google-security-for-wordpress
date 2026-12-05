@@ -508,10 +508,12 @@ class GSWP_Recaptcha_Loader {
 	 */
 	public static function record_conflicts() {
 		// Same key, both API families: not a key conflict, but a real one.
-		if ( '' !== self::$family_conflict ) {
+		$family = self::$family_conflict;
+
+		if ( '' !== $family ) {
 			GSWP_Log::error(
 				'reCAPTCHA integration-type conflict: site key '
-				. self::mask_key( self::$family_conflict )
+				. self::mask_key( $family )
 				. ' is being loaded as BOTH classic (api.js) and Enterprise (enterprise.js) on the same page. '
 				. 'Both scripts are being kept because they are different APIs, but one of the plugins involved is '
 				. 'configured with the wrong integration type. Set them both to the same type.'
@@ -520,7 +522,7 @@ class GSWP_Recaptcha_Loader {
 
 		$conflicts = self::conflicts();
 
-		if ( empty( $conflicts ) ) {
+		if ( empty( $conflicts ) && '' === $family ) {
 			if ( false !== get_transient( self::CONFLICT_TRANSIENT ) ) {
 				delete_transient( self::CONFLICT_TRANSIENT );
 			}
@@ -530,7 +532,7 @@ class GSWP_Recaptcha_Loader {
 		$suppressing = self::is_suppressing();
 
 		$record = array(
-			'hash'        => self::conflict_hash( $conflicts, $suppressing ),
+			'hash'        => self::conflict_hash( $conflicts, $suppressing, $family ),
 			'suppressing' => $suppressing,
 			'observed'    => time(),
 			'loaders'     => array(),
@@ -541,6 +543,20 @@ class GSWP_Recaptcha_Loader {
 				'handle' => $loader['handle'],
 				'key'    => self::mask_key( $loader['key'] ),
 				'src'    => esc_url_raw( $loader['src'] ),
+			);
+		}
+
+		// Finding F: the family conflict used to reach only GSWP_Log::error(),
+		// which has no viewer without WooCommerce (finding E). Carrying it in
+		// the same transient record gives it the admin notice the divergent-key
+		// case already has — same render, masked key, hash-deduped so the write
+		// and the notice dismissal behave exactly like the existing flow.
+		if ( '' !== $family ) {
+			$record['family']    = self::mask_key( $family );
+			$record['loaders'][] = array(
+				'handle' => 'same site key loaded as BOTH api.js (classic) and enterprise.js',
+				'key'    => self::mask_key( $family ),
+				'src'    => '',
 			);
 		}
 
@@ -574,15 +590,20 @@ class GSWP_Recaptcha_Loader {
 	 * Stable hash identifying a conflict state, so a dismissed admin notice
 	 * re-arms when the conflict changes rather than staying dismissed forever.
 	 *
-	 * @param array $conflicts   Conflicting loaders.
-	 * @param bool  $suppressing Whether suppression is active.
+	 * @param array  $conflicts   Conflicting loaders.
+	 * @param bool   $suppressing Whether suppression is active.
+	 * @param string $family      Site key loaded under both API families, if any.
 	 * @return string
 	 */
-	public static function conflict_hash( $conflicts, $suppressing ) {
+	public static function conflict_hash( $conflicts, $suppressing, $family = '' ) {
 		$parts = array( $suppressing ? 'suppressing' : 'observing' );
 
 		foreach ( $conflicts as $loader ) {
 			$parts[] = $loader['handle'] . '|' . $loader['key'];
+		}
+
+		if ( '' !== $family ) {
+			$parts[] = 'family|' . $family;
 		}
 
 		sort( $parts );
@@ -627,16 +648,28 @@ class GSWP_Recaptcha_Loader {
 	private static function log_conflict( $record ) {
 		$handles = array();
 		foreach ( $record['loaders'] as $loader ) {
+			// The family-conflict line is synthetic (empty src) and gets its
+			// own sentence below; it is not a divergent-key loader.
+			if ( '' === $loader['src'] ) {
+				continue;
+			}
 			$handles[] = $loader['handle'] . ' (key ' . $loader['key'] . ')';
 		}
 
-		$message = $record['suppressing']
-			? 'reCAPTCHA loader conflict: suppressing third-party loader(s) configured with a DIFFERENT site key — '
-				. implode( ', ', $handles )
-				. '. Those plugins\' forms, including payment forms, may fail. Change reCAPTCHA Conflict Handling to Disabled, or align the site keys.'
-			: 'reCAPTCHA loader conflict: third-party loader(s) configured with a different site key detected — '
-				. implode( ', ', $handles )
-				. '. Two reCAPTCHA site keys cannot both be pre-rendered on one page; one of them will fail to execute.';
+		if ( ! empty( $handles ) ) {
+			$message = $record['suppressing']
+				? 'reCAPTCHA loader conflict: suppressing third-party loader(s) configured with a DIFFERENT site key — '
+					. implode( ', ', $handles )
+					. '. Those plugins\' forms, including payment forms, may fail. Change reCAPTCHA Conflict Handling to Disabled, or align the site keys.'
+				: 'reCAPTCHA loader conflict: third-party loader(s) configured with a different site key detected — '
+					. implode( ', ', $handles )
+					. '. Two reCAPTCHA site keys cannot both be pre-rendered on one page; one of them will fail to execute.';
+		} else {
+			// Family-only conflict: one key, both script families.
+			$message = 'reCAPTCHA loader conflict: site key '
+				. ( isset( $record['family'] ) ? $record['family'] : '' )
+				. ' is loaded as BOTH classic (api.js) and Enterprise (enterprise.js). Both scripts are kept; one of the plugins involved is configured with the wrong integration type.';
+		}
 
 		if ( $record['suppressing'] ) {
 			GSWP_Log::error( $message );
