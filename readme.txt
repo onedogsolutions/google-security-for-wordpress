@@ -1,64 +1,117 @@
-# Google Security for WordPress 🛡️
+=== Google Security for WordPress ===
+Contributors: onedogsolutions
+Tags: security, recaptcha, captcha, spam, two-factor, 2fa, login, woocommerce
+Requires at least: 5.8
+Tested up to: 7.1
+Requires PHP: 7.4
+Stable tag: 2.33.0
+License: GPLv2 or later
+License URI: https://www.gnu.org/licenses/gpl-2.0.html
 
-[![WordPress](https://img.shields.io/badge/WordPress-5.8+-blue.svg)](https://wordpress.org/)
-[![PHP Version](https://img.shields.io/badge/PHP-7.4%20|%208.0%20|%208.1%20|%208.2%20|%208.3-blue.svg)](https://php.net/)
-[![License](https://img.shields.io/badge/License-GPLv2+-green.svg)](https://www.gnu.org/licenses/gpl-2.0.html)
-[![MainWP Ready](https://img.shields.io/badge/MainWP-Compatible-brightgreen.svg)](https://mainwp.com/)
+Bot protection and hardening for WordPress: Google reCAPTCHA v3 / reCAPTCHA Enterprise (Fraud Defense) scoring on login, registration, password-reset, comment and checkout forms, TOTP two-factor with encrypted secrets, leaked-password detection, admin email alerts, and opt-in core hardening.
 
-**Google Security for WordPress** by [One Dog Solutions](https://github.com/onedogsolutions) delivers enterprise-grade protection for your WordPress sites by integrating Google's proven security ecosystem—including reCAPTCHA, Google Identity, and Google Safe Browsing—alongside essential core WordPress hardening.
+== Description ==
 
-Designed specifically for agencies, developers, and high-traffic WordPress sites, this plugin stops brute-force bots, secures user authentication, and provides centralized management without bloating your database or slowing down page delivery.
+**Bot protection — reCAPTCHA v3 and reCAPTCHA Enterprise (Fraud Defense)**
 
----
+* Score-based bot blocking (0.0–1.0 thresholds per surface, all individually configurable) on the WordPress core login, registration and lost-password screens, WooCommerce login/registration/checkout, native comments, and Gravity Forms, Fluent Forms, Contact Form 7, WS Form, Beaver Builder (core login/contact/subscribe), PowerPack (login/contact/subscribe) and Login/Signup Popup (Xootix) forms.
+* Two key modes: classic reCAPTCHA v3 (site key + secret) or reCAPTCHA Enterprise (site key + GCP project ID + API key). Enterprise adds **Account Defender** (interprets Google's per-login account labels, optional step-up challenge and signup/lost-password blocking) and **Transaction Defense** (annotates WooCommerce orders with the checkout outcome, optional high-risk block).
+* Intentionally targeted loading: the reCAPTCHA script is only loaded on pages where this plugin actually renders a protected form or token field. Pages without a protected form load nothing. The loader is fetched async and deduplicated to one tag per site key per page, even when other plugins also use reCAPTCHA.
+* Deliberate fail-open on configuration errors: if a verification call fails because of *your* credentials (bad secret/API key, wrong project, API disabled, quota), submissions are allowed through rather than blocking every visitor, and the condition is surfaced as an admin notice and in the `diagnose` endpoint. Failures of the token itself (invalid, expired, replayed, wrong action/hostname) always fail closed. A `gswp_fail_open_on_config_error` filter switches the fail-open behavior to strict.
 
-## 🌟 Key Features
+**Two-factor authentication (Google Authenticator-compatible TOTP)**
 
-### 1. Google reCAPTCHA Integration (v2 & v3)
-* **Intelligent Bot Defense:** Block automated spambots and credential-stuffing attacks using Google reCAPTCHA v2 (Checkbox / Invisible) or reCAPTCHA v3 (Score-based evaluation).
-* **Targeted Form Protection:**
-  * WordPress Login (`wp-login.php`)
-  * User Registration
-  * Password Reset / Lost Password
-  * Native WordPress Comments
-  * WooCommerce Checkout & Account Forms
-  * Compatibility hooks for popular form builders (Gravity Forms, Fluent Forms, Contact Form 7, WS Form, WPForms)
+* Enforce TOTP for selected user roles (including custom roles), with an enrolment grace period, role-based rollout, and site-origin binding so a database clone cannot replay enrolments.
+* TOTP secrets are encrypted at rest (versioned envelope; Sodium secretbox with an AES-256-GCM fallback; legacy plaintext is migrated lazily). Backup codes are stored password-hashed. "Trusted device" cookies are random tokens verified against HMAC-stored records, httpOnly.
+* **Application passwords are opt-in to block.** By default, application-password authentication (REST API) for 2FA-enrolled users is *not* challenged — that is the shipped default, because blocking it breaks many integrations. Enabling "Block application passwords for enforced roles" makes app-password auth fail for users in enforced roles, with per-account exemptions. XML-RPC username/password logins for enrolled users are always refused.
 
-### 2. Google Identity & Multi-Factor Authentication
-* **Google Authenticator (TOTP):** Enforce time-based one-time password (TOTP) two-factor authentication for Administrators and Editors to eliminate account takeovers.
-* **Google Sign-In & One Tap:** Allow trusted users and clients to authenticate seamlessly using verified Google Workspace or Gmail accounts.
-* **Role-Based Enforcement:** Require 2FA conditionally based on user role or custom user capabilities.
+**Password Defense (leaked-credential detection)**
 
-### 3. Google Safe Browsing & Reputation Monitoring
-* **Malware & Phishing Detection:** Leverage the Google Safe Browsing / Web Risk API to check outgoing links and monitor your site’s domain reputation.
-* **Proactive Security Alerts:** Receive email notifications if Google detects suspicious injection, unauthorized redirects, or deceptive content.
+* Checks submitted credentials against Google's breached-credential database using the blind-password-check protocol: the username+password pair is encrypted with a per-request elliptic-curve blinding key before it leaves your server; Google sees only blinded data, and your server makes the match decision locally. Requires reCAPTCHA Enterprise and a GMP or BCMath PHP extension; disabled by default.
+* Applies at login (optionally blocking leaked pairs or forcing a reset) and when new passwords are chosen, with optional breach alerts.
 
-### 4. Core WordPress Hardening
-* **XML-RPC Mitigation:** Block or disable `xmlrpc.php` to neutralize the most common WordPress DDoS and brute-force vector.
-* **REST API Protection:** Restrict unauthenticated WP REST API endpoints and prevent author/username enumeration (`/wp-json/wp/v2/users`).
-* **Admin Security Locks:** Disable the native Theme/Plugin file editor (`DISALLOW_FILE_EDIT`) to prevent PHP payload injection via compromised admin sessions.
-* **Header Sanitization:** Remove the WordPress generator version tag, pingback links, and RSD headers from your site's `<head>`.
+**Core WordPress hardening — all four switches opt-in, off by default**
 
-### 5. Multi-Site & MainWP Management
-* **Centralized Configuration:** Deploy, manage, and audit security policies across all client sites from a single MainWP dashboard.
-* **One-Click Rule Sync:** Push updated reCAPTCHA keys, lockout policies, and core hardening configurations to dozens of child sites instantly.
+Settings live under Settings → Google Security ("Core Hardening" card) and on the plugin's REST settings route. Nothing changes until you turn something on; defaults preserve exactly the pre-2.33 behavior.
 
----
+* **XML-RPC posture:** *Off* (unchanged), *Block* (the `xmlrpc_enabled` filter is disabled and the XML-RPC method list is emptied, so `xmlrpc.php` refuses every method with an XML-RPC fault — core's "services disabled" behavior), or *Disable* (XML-RPC requests are additionally answered with HTTP 403 during early bootstrap, before any XML-RPC method is dispatched). Breaking-change warning: this stops Jetpack connections, the WordPress mobile apps, XML-RPC application-password auth, and pingbacks/trackbacks.
+* **User-enumeration closure:** logged-out visitors receive 403 on `/wp-json/wp/v2/users` (the collection and the single-user route `/wp-json/wp/v2/users/{id}`, which leaks the same data) and a 404 response for author archives (`?author=1`, `?author_name=…`). Logged-in users with the `list_users` capability are never affected, and authors keep full access to their own content through the posts routes. Warning: front-end author archive pages also render as 404 for logged-out visitors — turn this off if you publish author pages deliberately.
+* **Header hygiene (front end only):** removes the generator meta tag (including the feed generator), the RSD link, the wlwmanifest link, the shortlink tag and `Link` header, and the `X-Pingback` response header. Admin screens are untouched.
+* **File-editor lock:** defines `DISALLOW_FILE_EDIT` (hiding Appearance → Theme File Editor and the plugin editor) at `plugins_loaded`. If wp-config.php or another plugin already defines the constant, that value is always respected — this switch never overrides it.
+* All four can be enforced network-wide by defining `GSWP_XMLRPC_MODE`, `GSWP_BLOCK_USER_ENUMERATION`, `GSWP_HEADER_HYGIENE` or `GSWP_LOCK_FILE_EDITOR` in wp-config.php or a mu-plugin (constant beats the stored option), or pinned via the matching `gswp_hardening_*` filters, which have the final say.
 
-## ⚙️ Requirements
+**Admin email alerts**
 
-* **WordPress:** 5.8 or higher
-* **PHP:** 7.4 or higher (8.1+ recommended)
-* **Google Cloud Console Account:** For generating reCAPTCHA API keys and OAuth 2.0 Client credentials (free tier).
+* Email alerts for Account Defender suspicious admin logins and suspicious registrations, high-risk blocked checkouts, and leaked-credential hits, with per-event dedupe and an hourly circuit breaker. Delivery is immediate or as an hourly/daily digest. Disabled by default.
 
----
+**MainWP integration (child-side bridge — exactly what it does)**
 
-## 🚀 Installation
+* This plugin ships the *child* side of a settings bridge: the connected MainWP dashboard's companion extension can read this plugin's settings and write updated settings through MainWP Child's RSA-signed `extra_execution` channel, after MainWP Child's own signature authentication. Writes run through the same validation as the REST route. It is scoped to this plugin's own settings only — it is not a general "rule sync" or remote-execution surface, and the plugin has no mechanism to push arbitrary rules or policies to child sites.
 
-### Via WordPress Admin
-1. Download the latest `.zip` release from the [Releases](../../releases) tab.
-2. In your WordPress admin, go to **Plugins > Add New > Upload Plugin**.
-3. Choose the `.zip` archive, click **Install Now**, and then **Activate**.
+**REST API and CDN handling**
 
-### Via WP-CLI
-```bash
-wp plugin install [https://github.com/onedogsolutions/google-security-for-wordpress/archive/refs/heads/main.zip](https://github.com/onedogsolutions/google-security-for-wordpress/archive/refs/heads/main.zip) --activate
+* `GET/POST /wp-json/gswp/v1/settings`, `POST /wp-json/gswp/v1/diagnose` (live credential/connectivity/payload diagnostics) and `POST /wp-json/gswp/v1/refresh-cdn-ips` — all `manage_options`-only.
+* Optional "trusted proxy" client-IP resolution with known Cloudflare/QUIC.cloud edge ranges (off by default) so Google receives the visitor's real address behind a CDN.
+
+**Uninstall behavior**
+
+* Deleting the plugin removes all of its data: every `gswp_` option (including reCAPTCHA keys and the capped log tail), transients, user meta (2FA state) and cron hooks, site by site on multisite. To delete while keeping data for a later reinstall, set the `gswp_uninstall_keep_data` option (or the matching REST field) to `1` first — uninstall then leaves everything untouched.
+
+**What this plugin does not do**
+
+* No login throttling or IP lockouts (reCAPTCHA scoring is the bot gate), no Google Sign-In or One Tap login, no Safe Browsing / Web Risk or site reputation scanning, no malware scanning or firewall, no password complexity rules.
+
+== Installation ==
+
+1. Upload the plugin zip via Plugins → Add New → Upload Plugin, or copy the `google-security-for-wordpress` folder to `/wp-content/plugins/`.
+2. Activate the plugin.
+3. Add your reCAPTCHA site key (and secret, or GCP project ID + API key for Enterprise) under Settings → Google Security, then enable the surfaces you want protected.
+
+== Frequently Asked Questions ==
+
+= Are the core hardening features on by default? =
+
+No. XML-RPC posture, user-enumeration closure, header hygiene and the file-editor lock all default to off; enabling any of them is an explicit choice under Settings → Google Security (Core Hardening card), via the REST settings route, via the `GSWP_*` constants, or via the `gswp_hardening_*` filters.
+
+= Will blocking or disabling XML-RPC break anything? =
+
+Anything that talks to your site over `xmlrpc.php`: Jetpack, the WordPress mobile apps, XML-RPC application-password auth, and incoming pingbacks. If you use none of these, *Disable* is the strongest setting.
+
+= Will blocking user enumeration break anything? =
+
+It returns 404 to logged-out visitors for front-end author archives. Sites that deliberately publish author pages, or integrations that look up users through `/wp-json/wp/v2/users` anonymously, should leave this off.
+
+= Do application passwords bypass two-factor authentication? =
+
+For REST API requests, yes by default: this is a deliberate, documented default because blocking app passwords breaks many site-management integrations. Enable "Block application passwords for enforced roles" (Settings → Google Security → Two-factor) to refuse app-password auth for users in enforced roles, optionally exempting specific accounts. XML-RPC password logins for enrolled users are always blocked.
+
+= Does the plugin ever fail open? =
+
+Only in one deliberate case: when a verification call fails because of *your* reCAPTCHA/GCP configuration (bad key, wrong project, API disabled/quota), the visitor is allowed through so a credential typo never locks out your whole site — and you get an admin notice plus a `diagnose` report saying so. All token problems (invalid, expired, replayed, mismatched action/hostname) fail closed. `gswp_fail_open_on_config_error` turns even the config-error path into a hard failure.
+
+= What happens to my data when I delete the plugin? =
+
+Uninstalling deletes the plugin's options, transients, user meta and cron hooks. Set `gswp_uninstall_keep_data` to `1` first to keep everything for a later reinstall.
+
+= Why doesn't the reCAPTCHA script load on every page? =
+
+By design: the loader is registered only where a protected form or token field is actually rendered, so ordinary content pages pay no cost. It loads async and is deduplicated to one script tag per site key per page.
+
+== External services ==
+
+* **Google reCAPTCHA / reCAPTCHA Enterprise API** (https://www.google.com/recaptcha/ and https://recaptchaenterprise.googleapis.com/) — the plugin sends form tokens for verification, with the visitor IP address, an action name, and (when Enterprise features are enabled) hashed account identifiers and, for WooCommerce checkouts, order details. Google's script (`api.js` / `enterprise.js`) is loaded on pages with protected forms.
+* **Google leaked-credential lookup** (reCAPTCHA Enterprise password check) — sends a small blinded hash prefix with a per-request elliptic-curve encryption; the username and password never leave your server in readable form to Google.
+* **Cloudflare / QUIC.cloud published edge IP lists** — fetched only when the corresponding "trusted CDN" option is enabled.
+
+== Changelog ==
+
+= 2.33.0 =
+* Added: opt-in Core Hardening — XML-RPC posture (off/block/disable), user-enumeration closure (REST users routes + author archives), front-end header hygiene, DISALLOW_FILE_EDIT lock; settings card, REST fields, constants and filters.
+* Added: TOTP secrets encrypted at rest (Sodium secretbox / AES-256-GCM envelope, lazy migration).
+* Added: uninstall cleanup of all plugin options, transients, user meta and cron hooks, with `gswp_uninstall_keep_data` opt-out.
+* Added: admin notice + diagnose status for configuration-error fail-open, with optional strict mode.
+* Changed: reCAPTCHA loader tags load async by default.
+* Docs: readme rewritten to describe shipped behavior only.
+
+= 2.21.0–2.32.x =
+* Staged form-provider takeover system, conflict guard, Account Defender, Transaction Defense, Password Defense, alerts digest, trusted proxies and CDN edge lists. See the project release notes.
