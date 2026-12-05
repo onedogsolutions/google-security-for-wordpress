@@ -518,8 +518,15 @@
     }
   ],
   "completed_ids": [
-    "M2"
+    "M2",
+    "H3"
   ],
+  "h4_root_cause": {
+    "verdict": "by-design",
+    "evidence": "Site-wide hook includes/class-gswp-frontend.php:22 -> register_scripts() calls GSWP_Recaptcha_Loader::ensure_registered() (class-gswp-recaptcha-loader.php:177-187: wp_register_script only; enqueue lives separately at :194-203 and is never called from this hook). Every enqueue site is co-located with printing a token field or a protected screen: frontend inject_recaptcha_field class-gswp-frontend.php:85 (Woo login/register/checkout); gravity-forms :956,:1012; fluent-forms :1330,:1444; contact-form-7 :566; ws-form :999; comments :102,:118; login-bridge class-gswp-login.php:149-152 (frontend renders of login_form hooks); GSWP_Assets::enqueue_api_script callers: xootix :254, account-defender :730,:824, powerpack :158,:338, beaver-builder :194; wp-login.php raw footer tag class-gswp-login.php:82,494-516; Blocks checkout handle list class-gswp-blocks-integration.php:79. A plain homepage hits none of these, so 0 loader tags is the gate working as written - no impossible condition, correct hooks. No site-wide toggle exists to be unregistered: grep 'gswp_load_loader|gswp_site_wide|site_wide' over includes/ + main file = 0 code matches; baseline DB dump (80 gswp_options) contains none.",
+    "fix": "none - behavior unchanged; documented via LOADER SCOPE comment block in class-gswp-frontend.php register_scripts() docblock",
+    "future_opt_in_note": "proposal only, no code this round: consult a new gswp_loader_site_wide filter inside GSWP_Frontend::register_scripts() and, when enabled, upgrade ensure_registered() to GSWP_Recaptcha_Loader::enqueue() so score-based/Enterprise keys gain cross-page telemetry on form-free pages; existing filter_tag dedup keeps one loader per key+family per page. Default off to preserve current perf posture."
+  },
   "deferred_ids": [],
   "gf_stripe_regression_matrix": {
     "GF-ZC-01_zero_dollar_total_protected": "pending",
@@ -618,6 +625,31 @@
       "round": "runbook-v2",
       "date": "2026-12-05",
       "note": "fixed zip -d underscore pattern + prefix-keep warning after round-1 incident (strays cleaned, plugin untouched)"
+    },
+    {
+      "round": 2,
+      "date": "2026-12-05T00:45:00-05:00",
+      "findings": [
+        "H3",
+        "H4(root-cause/docs only)"
+      ],
+      "files": [
+        "includes/class-gswp-recaptcha-loader.php",
+        "includes/class-gswp-login.php",
+        "includes/class-gswp-frontend.php",
+        "AUDIT_STATE.json"
+      ],
+      "local_checks": {
+        "php_l": "pass (all 3 changed PHP)",
+        "node_check_inline": "footer bootstrap + wp-login bootstrap extracted via reflection harness, both node --check PASS",
+        "node_check_shipped_js": "gswp-ws-form.js + gswp-blocks-checkout.js unchanged, PASS",
+        "strategy_matrix": "filter_tag harness: default async / defer / '' sync escape hatch / unknown->async / idempotent when tag already carries async|defer / third-party handles returned untouched / same-key+family dedup still returns ''",
+        "php74_compat": "substr_replace/strpos/preg_match only; no 7.4+-unsafe syntax"
+      },
+      "consumer_late_api_evidence": "shared bootstrap polls before any grecaptcha touch (recaptcha-loader get_bootstrap_js: api() typeof-guard + waitForApi 100ms/10s poll gates start()); ws-form.js routes every mint through window.gswpRecaptcha with null/ready() guards (:93-95,:149-152,:216) and vetoes+awaits before WS Form's synchronous new FormData (:211-275, capture/restore :185-208); blocks-checkout api() null -> fetchToken rejects (:49-71) with recovery via 90s interval + visibility/pageshow + submit-edge refresh (:149-207); comments/powerpack/beaver inline JS touch grecaptcha only inside api()-guarded submit/click/ajaxPrefilter handlers (comments.php:241 even documents a 'script still loading' window); login bootstrap NEW: same waitForApi poll reuses shared-bootstrap mechanism before prefetch/listener binding",
+      "h4": "verdict by-design - see h4_root_cause",
+      "sandbox_checks": "pending below",
+      "commit_hash": "pending"
     }
   ],
   "r6_prep": {
