@@ -520,7 +520,8 @@
   "completed_ids": [
     "H3",
     "M2",
-    "M3"
+    "M3",
+    "M4"
   ],
   "h4_root_cause": {
     "verdict": "by-design",
@@ -677,6 +678,38 @@
       ],
       "live_suite": "b_setup_start pending_encrypted+marker_s+qr_matches_decrypt PASS; d_setup_confirm secret_encrypted+enabled+pending_deleted+backup_codes PASS (nonce path); e_verify accept+replay_reject+still_encrypted PASS; f_legacy_migration accept+to_envelope PASS; g_tamper fail_closed+user_has_2fa_false PASS; h_cleanup user_gone+200s+debug.log absent PASS",
       "notes": "non-fatal core warnings (user.php Undefined array key email x2, formatting.php strlen deprecation) fire inside wp core during wp_insert_user on this site \u2014 not plugin frames; pre-existing site quirk, tracked for final review only"
+    },
+    {
+      "round": 4,
+      "date": "2026-12-05",
+      "findings": [
+        "M4"
+      ],
+      "files": [
+        "uninstall.php",
+        "includes/class-gswp-rest-api.php",
+        "AUDIT_STATE.json"
+      ],
+      "local_checks": {
+        "php_l": "pass (uninstall.php + class-gswp-rest-api.php)",
+        "php74_compat": "array()/classic-syntax only; no ?->/fn/match/readonly/named args; grep sniff clean",
+        "fake_wp_harness": "5 modes vs real uninstall.php: guards exit without WP_UNINSTALL_PLUGIN; keep-data skip zero writes; dry-run exact counts + zero writes + no DELETE/UPDATE in query log; delete path scoped (gswpq_nope/xxgswp_later/other_plugin_key survive => underscore escaping proven); chunk mode 2500+ options -> multi-chunk DELETE sweeps"
+      },
+      "cron_hooks_found": [
+        "gswp_refresh_cdn_ips (GSWP_Client_IP::CDN_REFRESH_HOOK, class-gswp-client-ip.php:98)",
+        "gswp_alerts_digest_event (GSWP_Alerts::DIGEST_HOOK, class-gswp-alerts.php:50)"
+      ],
+      "no_log_prune_cron": "grep wp_schedule_* over includes/+main file: only the two wp_schedule_event calls above; gswp_log_tail trims write-time (class-gswp-log.php TAIL_MAX), no prune hook exists",
+      "sandbox_checks": {
+        "pre": "keep_data absent; probe absent; gswp_refresh_cdn_ips ALREADY scheduled (1796493842, so not added/removed by test); digest not scheduled; 87 gswp options / 3 gswp usermeta live (vs 80/3 baseline - intervening rounds added options)",
+        "probes": "gswp_zz_uninstall_probe (autoload yes) + set_transient gswp_zz_probe_tr 60s + throwaway subscriber user + gswp_zz_probe_meta; cron hook satisfied by pre-existing schedule",
+        "d_keep_guard": "keep='1' set BEFORE require; deployed uninstall.php require_once'd with WP_UNINSTALL_PLUGIN defined -> real entry path ran, per-blog keep check skipped ALL writes: probe option/transient/usermeta/cron + keep flag + all 87 real options alive after",
+        "c_dry": "gswp_uninstall_run(true) under keep still counts: options_matched 89 == direct SQL recount 89 (LIKE 'gswp!_%' ESCAPE '!', delta 0), usermeta 4==4, transients 2 (1 baseline + probe; my direct transient query used ESCAPE '!' with a stray backslash so it returned 0 - test-query bug, function count proven by restore sweep deleting the exact row), cron_hooks [gswp_refresh_cdn_ips], deleted=false, dry_no_mutation=true, no real deletion EVER executed on live site",
+        "e_restore": "probe option/transient/user+meta gone, keep flag gone (absent pre-test, absent post), cron prior state preserved, opts total 87==87",
+        "f_health": "home+wp-login 200, debug.log absent, log_tail 50-cap with 0 fatal/uncaught/uninstall-ish entries, server zip deleted, uninstall.php md5 5d4e290fa072a527695bb1948fbefffa == HEAD"
+      },
+      "deploy_notes": "runbook v3 CLI: upload-link->PUT (441080 bytes)->separate execute-php extract (48 files, prefix kept, readme.txt skipped by doc filter, opcache_reset true, dest md5s == HEAD)->separate verify calls; server zip unlinked post-extract",
+      "commit_hash": "6723b8b4385037baca1b2abf11290f3246152a81"
     }
   ],
   "r6_prep": {
