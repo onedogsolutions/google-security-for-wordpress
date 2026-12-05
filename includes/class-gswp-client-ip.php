@@ -347,7 +347,10 @@ class GSWP_Client_IP {
 		}
 
 		if ( $any_success ) {
-			update_option( 'gswp_cdn_last_refresh', gmdate( 'Y-m-d H:i:s' ) . ' UTC' );
+			// Autoload false (L4): this is read by the settings/REST payload in
+			// wp-admin only; a permanently autoloaded row is pure dead weight
+			// on every front-end request.
+			update_option( 'gswp_cdn_last_refresh', gmdate( 'Y-m-d H:i:s' ) . ' UTC', false );
 		}
 
 		return $results;
@@ -421,7 +424,7 @@ class GSWP_Client_IP {
 			$ranges = array_merge( $ipv4, $ipv6 );
 
 			if ( '' !== $etag ) {
-				update_option( $config['etag'], $etag );
+				update_option( $config['etag'], $etag, false );
 			}
 		} else {
 			// QUIC.cloud publishes one address or CIDR per line.
@@ -450,7 +453,14 @@ class GSWP_Client_IP {
 		}
 
 		$valid = array_values( array_unique( $valid ) );
-		update_option( $config['option'], implode( ', ', $valid ) );
+
+		// Autoload false (L4): these blobs are only ever read from
+		// trusted_proxies()/cdn_ranges() later in a request — never before
+		// init and not on every request — so they have no business in the
+		// autoloaded options set (2.3 KB for QUIC.cloud alone). The third
+		// argument makes fresh installs get it right at insert time; the
+		// one-shot trim_autoload() below fixes rows that predate this change.
+		update_option( $config['option'], implode( ', ', $valid ), false );
 
 		return array(
 			'success' => true,
@@ -474,7 +484,7 @@ class GSWP_Client_IP {
 
 		$fallback = self::default_cdn_ranges( $provider );
 		if ( ! empty( $fallback ) ) {
-			update_option( $config['option'], implode( ', ', $fallback ) );
+			update_option( $config['option'], implode( ', ', $fallback ), false );
 		}
 	}
 
@@ -690,6 +700,78 @@ class GSWP_Client_IP {
 	 */
 	public static function unschedule_cdn_refresh() {
 		wp_clear_scheduled_hook( self::CDN_REFRESH_HOOK );
+	}
+
+	/**
+	 * One-shot autoload trim for the CDN option family (L4).
+	 *
+	 * The CDN list/etag/last-refresh rows were created by plain update_option
+	 * calls, which autoload new options — so on existing installs every site
+	 * pays for a 2.3 KB blob (QUIC.cloud) plus friends in the autoloaded
+	 * option set on every request, even though the data is read lazily inside
+	 * request processing (trusted_proxies(), when a CDN toggle is on) or only
+	 * in wp-admin/REST (last refresh) and during the refresh cron (etag).
+	 *
+	 * The write sites above now pass autoload=false, which covers fresh
+	 * inserts and — on WP >= 6.6 — flips existing rows whenever they are next
+	 * written. This closes the gap for rows that predate the change and are
+	 * not written until the next refresh: at most once per admin request, one
+	 * bounded query lists the known keys still marked autoloaded, and each
+	 * flagged row's autoload column alone is flipped. The option value is not
+	 * touched, no update_option hooks fire, and after convergence the probe
+	 * returns nothing forever, so this never becomes a per-request write.
+	 *
+	 * Direct one-column UPDATE instead of update_option($k, get_option($k),
+	 * false): on WP < 6.6 the third argument is ignored for existing rows, so
+	 * the value would be rewritten on every admin request while the flag never
+	 * flipped. The direct flip converges in one admin request on every
+	 * supported version.
+	 */
+	public static function trim_autoload() {
+		static $done = false;
+
+		if ( $done || ! is_admin() ) {
+			return;
+		}
+
+		$done = true;
+
+		$keys = array( 'gswp_cdn_last_refresh' );
+		foreach ( self::CDN_PROVIDERS as $config ) {
+			$keys[] = $config['option'];
+			if ( isset( $config['etag'] ) ) {
+				$keys[] = $config['etag'];
+			}
+		}
+
+		global $wpdb;
+
+		// One query, at most once per request. Core has stored this flag as
+		// 'yes'/'no' historically and as 'yes'/'auto'/'auto-discard'/'off'/'no'
+		// since 6.6; everything except the two off states counts.
+		$placeholders = implode( ',', array_fill( 0, count( $keys ), '%s' ) );
+		$flagged      = $wpdb->get_col(
+			$wpdb->prepare(
+				"SELECT option_name FROM {$wpdb->options} WHERE option_name IN ($placeholders) AND autoload NOT IN ('no', 'off')",
+				$keys
+			)
+		);
+
+		if ( empty( $flagged ) ) {
+			return;
+		}
+
+		foreach ( $flagged as $key ) {
+			$wpdb->update( $wpdb->options, array( 'autoload' => 'no' ), array( 'option_name' => (string) $key ) );
+			wp_cache_delete( (string) $key, 'options' );
+		}
+
+		// Pre-6.6 core served autoloaded options from one cached alloptions
+		// blob; drop it so this request cannot keep reading a row that just
+		// stopped being autoloaded. get_option() re-reads each flipped option
+		// from the database on demand afterwards, so callers see identical
+		// values with or without this trim.
+		wp_cache_delete( 'alloptions', 'options' );
 	}
 
 	/**

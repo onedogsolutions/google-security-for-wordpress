@@ -478,6 +478,13 @@ add_action( GSWP_Client_IP::CDN_REFRESH_HOOK, array( 'GSWP_Client_IP', 'refresh_
 add_action( GSWP_Client_IP::CDN_REFRESH_HOOK, array( 'GSWP_Log', 'begin_immediate' ), 0 );
 add_action( GSWP_Alerts::DIGEST_HOOK, array( 'GSWP_Log', 'begin_immediate' ), 0 );
 
+// One-shot, admin-only, at most one bounded query per request: demotes the
+// CDN option family (the heaviest autoloaded rows this plugin owns, 2.7 KB
+// on a mid-size site) from wp_options autoload. Values and read paths are
+// untouched; see GSWP_Client_IP::trim_autoload() for why the flip is a
+// direct single-column update. (L4)
+add_action( 'init', array( 'GSWP_Client_IP', 'trim_autoload' ), 99 );
+
 /**
  * Initialize the plugin classes.
  */
