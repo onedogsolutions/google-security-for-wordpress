@@ -648,8 +648,17 @@
       },
       "consumer_late_api_evidence": "shared bootstrap polls before any grecaptcha touch (recaptcha-loader get_bootstrap_js: api() typeof-guard + waitForApi 100ms/10s poll gates start()); ws-form.js routes every mint through window.gswpRecaptcha with null/ready() guards (:93-95,:149-152,:216) and vetoes+awaits before WS Form's synchronous new FormData (:211-275, capture/restore :185-208); blocks-checkout api() null -> fetchToken rejects (:49-71) with recovery via 90s interval + visibility/pageshow + submit-edge refresh (:149-207); comments/powerpack/beaver inline JS touch grecaptcha only inside api()-guarded submit/click/ajaxPrefilter handlers (comments.php:241 even documents a 'script still loading' window); login bootstrap NEW: same waitForApi poll reuses shared-bootstrap mechanism before prefetch/listener binding",
       "h4": "verdict by-design - see h4_root_cause",
-      "sandbox_checks": "pending below",
-      "commit_hash": "pending"
+      "sandbox_checks": {
+        "wp_login_tag": "exactly 1 captcha loader tag: <script async src=\".../enterprise.js?render=SITE_KEY\"> (async present, defer absent); regex-verified on fetched HTML; 200",
+        "wp_login_inline": "gswpLoginInit bootstrap still printed (2923 bytes), contains waitForApi+READY_TIMEOUT_MS waiter; body-captured via execute-php and node --check PASS locally",
+        "filter_tag_live": "deployed GSWP_Recaptcha_Loader::filter_tag executed on server -> own-handle tag gains async; script_strategy() default 'async' live",
+        "homepage": "200, 0 recaptcha loader tags (matches baseline; by-design gate); gswp scripts unchanged vs baseline (gswp-2fa-modal.js only)",
+        "hooks": "diff adds no add_action/add_filter anywhere; wp_enqueue_scripts/login_enqueue_scripts usage unchanged",
+        "debug_log": "absent (same as baseline); gswp_log_tail still 50-cap, no new entries this round",
+        "zip": "uploaded zip unlinked server-side after extract; 47 files written, dest md5s == local HEAD md5s for all 3 changed files, opcache_reset true"
+      },
+      "deploy_notes": "MCP novamira-test-onedog-solu OAuth token expired (401) - deployed same runbook v2 semantics via novamira CLI 1.4.0 (upload -> execute-php extract with prefix kept + opcache_reset); confirmation via --yes (runbook-authorized deploy)",
+      "commit_hash": "0c326a10e4161894044e40e8e1e6109651947e56"
     }
   ],
   "r6_prep": {
