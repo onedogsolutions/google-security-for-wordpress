@@ -14,6 +14,27 @@ if ( ! defined( 'ABSPATH' ) ) {
 class GSWP_Verifier {
 
 	/**
+	 * Transient holding the most recent config-error fail-open.
+	 *
+	 * Written by note_config_error(), read by the admin notice and the
+	 * /diagnose endpoint. Non-autoloaded (set_transient stores the value
+	 * option without autoload) and short-lived: it reappears whenever the
+	 * misconfiguration recurs rather than lasting forever.
+	 */
+	const CONFIG_ERROR_TRANSIENT = 'gswp_config_error';
+
+	/**
+	 * User meta storing the signature of the config-error notice a user
+	 * dismissed, keyed like GSWP_Loader_Notices so a *changed* error re-arms.
+	 */
+	const CONFIG_ERROR_DISMISS_META = 'gswp_config_error_dismissed';
+
+	/**
+	 * Query arg used to dismiss the config-error notice.
+	 */
+	const CONFIG_ERROR_DISMISS_ARG = 'gswp_dismiss_config_error';
+
+	/**
 	 * Resource name of the most recent Enterprise assessment, e.g.
 	 * "projects/123/assessments/abc". Captured so a checkout can be tied to
 	 * its assessment and annotated later. Empty when none was created.
@@ -103,6 +124,12 @@ class GSWP_Verifier {
 
 		// Hook into checkout validation.
 		add_action( 'woocommerce_after_checkout_validation', array( $this, 'validate_checkout' ), 10, 2 );
+
+		// Make a config-error fail-open visible to the site owner. The notice
+		// renders only while the short-lived config-error transient exists;
+		// outside wp-admin these hooks simply never fire.
+		add_action( 'admin_init', array( $this, 'handle_config_error_dismiss' ) );
+		add_action( 'admin_notices', array( $this, 'render_config_error_notice' ) );
 	}
 
 	/**
@@ -543,12 +570,29 @@ class GSWP_Verifier {
 			$codes       = implode( ', ', $error_codes );
 
 			// Credential misconfiguration is a site problem, not a visitor
-			// problem: log it and let the submission through rather than
-			// blocking every customer. Safe to fail open because our stored
-			// secret is not something a visitor can influence.
+			// problem: record it loudly and let the submission through rather
+			// than blocking every customer. Safe to fail open because our
+			// stored secret is not something a visitor can influence. Since
+			// the fail-open is silent to visitors, note_config_error() leaves
+			// an admin notice + /diagnose entry behind so a site can no longer
+			// run with protection off forever without anyone seeing it; a site
+			// that would rather block than go unscored filters the fail-open
+			// away and gets the generic verification error instead.
 			$config_errors = array_intersect( $error_codes, array( 'invalid-input-secret', 'missing-input-secret', 'invalid-keys' ) );
 			if ( ! empty( $config_errors ) ) {
-				$this->log( 'siteverify rejected the configured secret key (' . implode( ', ', $config_errors ) . '). Check the secret key in WooCommerce > reCAPTCHA v3. Verification was skipped.' );
+				$type = 'classic_siteverify_secret';
+				$this->note_config_error(
+					$type,
+					sprintf( 'siteverify rejected the configured secret key (%s). Check the secret key in WooCommerce > reCAPTCHA v3.', implode( ', ', $config_errors ) )
+				);
+
+				if ( ! apply_filters( 'gswp_fail_open_on_config_error', true, $type ) ) {
+					return new WP_Error(
+						'recaptcha_config_error',
+						__( '<strong>Error:</strong> We could not verify this submission. Please refresh the page and try again.', 'google-security-for-wordpress' )
+					);
+				}
+
 				return true;
 			}
 
@@ -646,10 +690,25 @@ class GSWP_Verifier {
 
 		if ( 200 !== $status || ! is_array( $data ) ) {
 			// Non-200 responses indicate a configuration problem (bad API
-			// key, wrong project ID, API not enabled): log it and let the
-			// submission through rather than blocking every customer.
+			// key, wrong project ID, API not enabled): record it loudly and
+			// let the submission through rather than blocking every customer.
+			// Same deal as the classic path — note_config_error() surfaces
+			// the skip to the site owner, and the fail-open itself can be
+			// filtered away to fail closed instead.
 			$detail = is_array( $data ) && isset( $data['error']['message'] ) ? $data['error']['message'] : 'no detail';
-			$this->log( 'Enterprise assessment request failed with HTTP ' . $status . ' (' . $detail . '). Check the GCP project ID and API key in WooCommerce > reCAPTCHA v3. Verification was skipped.' );
+			$type   = 'enterprise_assessment';
+			$this->note_config_error(
+				$type,
+				sprintf( 'Enterprise assessment request failed with HTTP %1$d (%2$s). Check the GCP project ID and API key in WooCommerce > reCAPTCHA v3.', (int) $status, $detail )
+			);
+
+			if ( ! apply_filters( 'gswp_fail_open_on_config_error', true, $type ) ) {
+				return new WP_Error(
+					'recaptcha_config_error',
+					__( '<strong>Error:</strong> We could not verify this submission. Please refresh the page and try again.', 'google-security-for-wordpress' )
+				);
+			}
+
 			return true;
 		}
 
@@ -739,6 +798,176 @@ class GSWP_Verifier {
 		}
 
 		return $score;
+	}
+
+	/**
+	 * Record a configuration error that made verification fail open.
+	 *
+	 * Failing open on a broken key is deliberate — a misconfigured credential
+	 * must not lock every customer out — but until now the only trace was a
+	 * log line, so a site could run with bot protection silently disabled
+	 * forever. This stamps a short-lived, non-autoloaded transient that the
+	 * admin notice and the /diagnose endpoint read, and logs the way the
+	 * surrounding code logs.
+	 *
+	 * @param string $type   Stable error type, e.g. 'enterprise_assessment'.
+	 * @param string $detail Operator-facing detail. Scrubbed before storage:
+	 *                       no key material is ever persisted or displayed.
+	 */
+	private function note_config_error( $type, $detail ) {
+		$error = array(
+			'type'   => sanitize_key( $type ),
+			'detail' => $this->sanitize_config_error_detail( $detail ),
+			'time'   => time(),
+		);
+
+		// update/add without autoload: this must not join the admin's
+		// always-loaded option set for the whole life of the site.
+		set_transient( self::CONFIG_ERROR_TRANSIENT, $error, 15 * MINUTE_IN_SECONDS );
+
+		$this->log(
+			sprintf(
+				'reCAPTCHA config error (%1$s): %2$s Verification is being skipped so visitors are not blocked; filter gswp_fail_open_on_config_error to false to block submissions instead.',
+				$error['type'],
+				$error['detail']
+			)
+		);
+	}
+
+	/**
+	 * Make an error detail safe to store and show.
+	 *
+	 * Google's error messages do not echo key material, but this must never
+	 * become a channel that puts secrets into the options table or the admin
+	 * screen: tags are stripped, whitespace collapsed, every configured
+	 * credential is replaced if it somehow appears, and the result is capped
+	 * before storage.
+	 *
+	 * @param string $detail Raw detail from a provider response.
+	 * @return string Sanitized detail.
+	 */
+	private function sanitize_config_error_detail( $detail ) {
+		$detail = wp_strip_all_tags( (string) $detail );
+		$detail = trim( (string) preg_replace( '/\s+/', ' ', $detail ) );
+
+		foreach ( array( 'gswp_gcp_api_key', 'gswp_secret_key', 'gswp_site_key' ) as $secret_option ) {
+			$secret = (string) get_option( $secret_option, '' );
+			if ( '' !== $secret ) {
+				$detail = str_replace( $secret, '[redacted]', $detail );
+			}
+		}
+
+		if ( strlen( $detail ) > 200 ) {
+			$detail = substr( $detail, 0, 197 ) . '...';
+		}
+
+		return sanitize_text_field( $detail );
+	}
+
+	/**
+	 * The most recent config-error fail-open, while it is still fresh.
+	 *
+	 * @return array|null Array with type, detail and time keys, or null when
+	 *                    no config error has been recorded recently.
+	 */
+	public static function stored_config_error() {
+		$error = get_transient( self::CONFIG_ERROR_TRANSIENT );
+
+		if ( ! is_array( $error ) || empty( $error['type'] ) ) {
+			return null;
+		}
+
+		return $error;
+	}
+
+	/**
+	 * Stable signature for one config error, used to persist dismissals.
+	 *
+	 * Keyed on type + detail rather than a bare flag, mirroring
+	 * GSWP_Loader_Notices: a *changed* misconfiguration is not the same
+	 * message and re-arms the notice instead of staying dismissed.
+	 *
+	 * @param array $error Stored config error.
+	 * @return string Signature hash.
+	 */
+	private static function config_error_signature( $error ) {
+		$type   = isset( $error['type'] ) ? (string) $error['type'] : '';
+		$detail = isset( $error['detail'] ) ? (string) $error['detail'] : '';
+
+		return md5( $type . '|' . $detail );
+	}
+
+	/**
+	 * Persist a dismissal of the config-error notice.
+	 */
+	public function handle_config_error_dismiss() {
+		if ( ! isset( $_GET[ self::CONFIG_ERROR_DISMISS_ARG ] ) ) {
+			return;
+		}
+		if ( ! current_user_can( 'manage_options' ) ) {
+			return;
+		}
+
+		$nonce = isset( $_GET['_wpnonce'] ) ? sanitize_text_field( wp_unslash( $_GET['_wpnonce'] ) ) : '';
+		if ( ! wp_verify_nonce( $nonce, self::CONFIG_ERROR_DISMISS_ARG ) ) {
+			return;
+		}
+
+		$error = self::stored_config_error();
+		if ( null === $error ) {
+			return;
+		}
+
+		update_user_meta( get_current_user_id(), self::CONFIG_ERROR_DISMISS_META, self::config_error_signature( $error ) );
+	}
+
+	/**
+	 * Render the persistent admin notice while the fail-open is live.
+	 *
+	 * Shown site-wide to users who can fix the keys, not just on our settings
+	 * screen: the operator who never opens our settings is exactly who needs
+	 * to see that verification is being skipped. Output is escaped throughout;
+	 * the detail is already secret-scrubbed at the source.
+	 */
+	public function render_config_error_notice() {
+		if ( ! current_user_can( 'manage_options' ) ) {
+			return;
+		}
+
+		$error = self::stored_config_error();
+		if ( null === $error ) {
+			return;
+		}
+
+		$dismissed = get_user_meta( get_current_user_id(), self::CONFIG_ERROR_DISMISS_META, true );
+		if ( is_string( $dismissed ) && '' !== $dismissed && $dismissed === self::config_error_signature( $error ) ) {
+			return;
+		}
+
+		$type     = isset( $error['type'] ) ? (string) $error['type'] : '';
+		$detail   = isset( $error['detail'] ) ? (string) $error['detail'] : '';
+		$settings = admin_url( 'options-general.php?page=gswp-admin' );
+
+		echo '<div class="notice notice-error gswp-config-error-notice">';
+
+		echo '<p><strong>'
+			. esc_html__( 'Google Security: reCAPTCHA / Fraud Defense verification is being skipped', 'google-security-for-wordpress' )
+			. '</strong></p>';
+
+		echo '<p>' . esc_html__( 'Google rejected this site’s reCAPTCHA keys, so the plugin is letting submissions through unscored rather than blocking every visitor. Bot protection is effectively OFF until the credentials are fixed.', 'google-security-for-wordpress' ) . '</p>';
+
+		echo '<p><code>' . esc_html( $detail ) . '</code> '
+			. esc_html__( '(error type:', 'google-security-for-wordpress' ) . ' <code>' . esc_html( $type ) . '</code>)</p>';
+
+		echo '<p>' . esc_html__( 'Check the site key, and for classic v3 the secret key, or for Enterprise the GCP project ID and API key. Also confirm the reCAPTCHA Enterprise API is enabled for the project and the API key has not been restricted or revoked.', 'google-security-for-wordpress' ) . '</p>';
+
+		$dismiss = wp_nonce_url( add_query_arg( self::CONFIG_ERROR_DISMISS_ARG, '1' ), self::CONFIG_ERROR_DISMISS_ARG );
+
+		echo '<p><a class="button button-primary" href="' . esc_url( $settings ) . '">'
+			. esc_html__( 'Open Google Security settings', 'google-security-for-wordpress' )
+			. '</a> <a class="button" href="' . esc_url( $dismiss ) . '">'
+			. esc_html__( 'Dismiss', 'google-security-for-wordpress' )
+			. '</a></p></div>';
 	}
 
 	/**
