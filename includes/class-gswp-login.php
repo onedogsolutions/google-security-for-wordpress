@@ -504,8 +504,16 @@ class GSWP_Login {
 			: 'https://www.google.com/recaptcha/api.js';
 		$script_url    = $script_base . '?render=' . rawurlencode( $site_key );
 
+		// Non-blocking load via the same strategy filter as the enqueued path
+		// (GSWP_Recaptcha_Loader::filter_tag). This tag is printed directly —
+		// wp-login.php runs no script pipeline for it to pass through — so the
+		// attribute is applied here. The inline bootstrap below waits for the
+		// API object before it mints, so a late async arrival is covered.
+		$strategy = GSWP_Recaptcha_Loader::script_strategy();
+
 		printf(
-			'<script src="%s"></script>',
+			'<script%s src="%s"></script>',
+			'' !== $strategy ? ' ' . esc_attr( $strategy ) : '',
 			esc_url( $script_url )
 		);
 
@@ -535,6 +543,12 @@ class GSWP_Login {
 
 			var siteKey = <?php echo wp_json_encode( $site_key ); ?>;
 			var isEnterprise = <?php echo $is_enterprise ? 'true' : 'false'; ?>;
+			// The loader tag above honours the gswp_loader_script_strategy
+			// filter (async by default), so grecaptcha may not exist yet when
+			// this runs. Same bounded-poll waiter as the shared footer
+			// bootstrap (GSWP_Recaptcha_Loader::get_bootstrap_js).
+			var READY_POLL_MS = 100;
+			var READY_TIMEOUT_MS = 10000;
 
 			function api() {
 				if (typeof grecaptcha === 'undefined') {
@@ -600,10 +614,31 @@ class GSWP_Login {
 				}
 			}
 
+			// Poll for whichever loader tag wins before pre-fetching tokens and
+			// binding submits. If the API never appears, forms submit unheld —
+			// exactly what they already do today when the API fails to load,
+			// because the submit handler above bails whenever api() is null.
+			function waitForApi(elapsed) {
+				if (api()) {
+					init();
+					return;
+				}
+				if (elapsed >= READY_TIMEOUT_MS) {
+					return;
+				}
+				setTimeout(function() {
+					waitForApi(elapsed + READY_POLL_MS);
+				}, READY_POLL_MS);
+			}
+
+			function start() {
+				waitForApi(0);
+			}
+
 			if ('loading' === document.readyState) {
-				document.addEventListener('DOMContentLoaded', init);
+				document.addEventListener('DOMContentLoaded', start);
 			} else {
-				init();
+				start();
 			}
 		})();
 		<?php
