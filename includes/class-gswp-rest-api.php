@@ -186,6 +186,9 @@ class GSWP_Rest_Api {
 			'pd_force_reset'          => get_option( 'gswp_pd_force_reset', '0' ),
 			'pd_supported'            => GSWP_Password_Defense::supported(),
 			'alert_leak'              => get_option( 'gswp_alert_leak', '1' ),
+			// Uninstall keep-data opt-out (see uninstall.php). Readable here
+			// so an operator can confirm the flag before deleting the plugin.
+			'uninstall_keep_data'     => get_option( 'gswp_uninstall_keep_data', '0' ),
 		);
 
 		return new WP_REST_Response( $settings, 200 );
@@ -951,6 +954,10 @@ class GSWP_Rest_Api {
 			'alert_leak',
 			'trusted_cloudflare',
 			'trusted_quiccloud',
+			// Uninstall keep-data opt-out. Set to '1' BEFORE deleting the
+			// plugin and uninstall.php will leave this site's gswp_ options,
+			// usermeta, transients and cron alone. Default '0' deletes.
+			'uninstall_keep_data',
 		);
 		// Remember CDN toggle states before updating so a 0 -> 1 transition can
 		// trigger an immediate IP-list refresh.
