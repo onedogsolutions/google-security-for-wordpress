@@ -1,8 +1,11 @@
 # PLAN: Make the 2FA staging bypass actually work
 
-Status: implemented in v2.35.0 (Phase 66, 2026-12-06) — P0 live diagnosis on the
-affected staging box and the one-time repair of already-poisoned stamps remain
-operator actions (Novamira OAuth tokens expired at implementation time); run
+Status: implemented in v2.35.0 (Phase 66, 2026-12-06) and verified live on
+test.onedog.solutions the same day (deploy 2.33.0→2.35.0 via Novamira; real
+wp-login matrix proved challenge / host-bypass / non-matching re-challenge /
+foreign-origin password-only, with notice, log lines and REST surface — see
+STATE.md Phase 66). P0 diagnosis on the originally-reported staging box and
+the one-time repair of already-poisoned stamps remain operator actions; run
 `tests/manual/37-2fa-staging-bypass.php` on staging and production first.
 Date: 2026-12-06
 Reporter symptom: "We have a bypass built into the plugin to drop 2FA on staging
