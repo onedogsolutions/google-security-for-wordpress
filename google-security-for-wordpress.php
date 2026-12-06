@@ -2,7 +2,7 @@
 /**
  * Plugin Name: Google Security for WordPress
  * Description: A Google-powered security suite for WordPress: reCAPTCHA v3 scoring on the WordPress and WooCommerce login, registration, lost password, and checkout forms, plus two-factor authentication (TOTP) compatible with Google Authenticator. Works with or without WooCommerce.
- * Version: 2.34.0
+ * Version: 2.35.0
  * Author: One Dog Solutions
  * Author URI: https://onedog.solutions/
  * Requires at least: 5.8
@@ -47,7 +47,7 @@ if ( version_compare( $wp_version, '5.8', '<' ) ) {
 }
 
 // Define plugin constants.
-define( 'GSWP_VERSION', '2.34.0' );
+define( 'GSWP_VERSION', '2.35.0' );
 define( 'GSWP_PLUGIN_DIR', plugin_dir_path( __FILE__ ) );
 define( 'GSWP_PLUGIN_URL', plugin_dir_url( __FILE__ ) );
 define( 'GSWP_FILE', __FILE__ );
@@ -227,6 +227,13 @@ function gswp_default_options() {
 		'2fa_block_app_passwords'   => '0',
 		'2fa_app_password_exempt_users' => '',
 		'2fa_env_binding'           => '1',
+		// Non-production 2FA bypass. Fires when core's environment type is a
+		// declared non-production value (set via WP_ENVIRONMENT_TYPE in
+		// wp-config on staging boxes) or the current host matches one of the
+		// stored patterns. Defaults to empty patterns, so the shipped posture
+		// is production-everywhere unless an operator says otherwise.
+		'2fa_bypass_nonprod_env'    => '1',
+		'2fa_bypass_hosts'          => '',
 		// Password Defense (leaked-credential detection).
 		'password_defense'         => '0',
 		'pd_login'                 => '1',
@@ -431,9 +438,29 @@ add_action( 'plugins_loaded', 'gswp_maybe_migrate', 5 );
  * exists at the time of the upgrade — if the upgrade happens to run on that
  * clone first, the clone stamps itself as its own origin. Runs once per
  * version bump via the `gswp_db_version` gate in `gswp_maybe_migrate()`.
+ *
+ * Runs only on production-class boxes: a staging clone that happened to
+ * process the version bump first used to stamp itself as every legacy
+ * user's origin, permanently disarming the foreign-secret check on that
+ * clone (the documented self-stamp poison case, and the reverse hazard of
+ * pushing such a DB onward). A declared non-production box now leaves
+ * enrolments unstamped so the true origin site stamps them with the real
+ * host on its own upgrade run.
  */
 function gswp_backfill_2fa_origin() {
 	if ( ! class_exists( 'GSWP_Two_Factor' ) ) {
+		return;
+	}
+
+	if ( function_exists( 'wp_get_environment_type' ) && 'production' !== wp_get_environment_type() ) {
+		if ( class_exists( 'GSWP_Log' ) ) {
+			GSWP_Log::info(
+				sprintf(
+					'2FA: origin backfill skipped on non-production environment "%s" - enrolments keep their stamped origin, so a clone can never claim to be the origin site.',
+					wp_get_environment_type()
+				)
+			);
+		}
 		return;
 	}
 
@@ -462,6 +489,12 @@ function gswp_backfill_2fa_origin() {
 
 	foreach ( $users as $user_id ) {
 		update_user_meta( $user_id, GSWP_Two_Factor::META_ORIGIN, $origin );
+	}
+
+	if ( class_exists( 'GSWP_Log' ) ) {
+		GSWP_Log::info(
+			sprintf( '2FA: origin backfill stamped %d enrolment(s) with origin="%s".', count( $users ), $origin )
+		);
 	}
 }
 

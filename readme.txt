@@ -4,7 +4,7 @@ Tags: security, recaptcha, captcha, spam, two-factor, 2fa, login, woocommerce
 Requires at least: 5.8
 Tested up to: 7.1
 Requires PHP: 7.4
-Stable tag: 2.34.0
+Stable tag: 2.35.0
 License: GPLv2 or later
 License URI: https://www.gnu.org/licenses/gpl-2.0.html
 
@@ -22,6 +22,7 @@ Bot protection and hardening for WordPress: Google reCAPTCHA v3 / reCAPTCHA Ente
 **Two-factor authentication (Google Authenticator-compatible TOTP)**
 
 * Enforce TOTP for selected user roles (including custom roles), with an enrolment grace period, role-based rollout, and site-origin binding so a database clone cannot replay enrolments.
+* Non-production bypass: hosts declared non-production — core's `WP_ENVIRONMENT_TYPE` (wp-config) or listed hostname patterns — skip the code challenge, the forced-enrolment redirect, and the application-password block, with enrolments kept intact. The posture is always logged and shown as a persistent admin notice while active, patterns matching the current host are refused unless explicitly confirmed, and the settings route reports the computed site origin and live bypass state.
 * TOTP secrets are encrypted at rest (versioned envelope; Sodium secretbox with an AES-256-GCM fallback; legacy plaintext is migrated lazily). Backup codes are stored password-hashed. "Trusted device" cookies are random tokens verified against HMAC-stored records, httpOnly.
 * **Application passwords are opt-in to block.** By default, application-password authentication (REST API) for 2FA-enrolled users is *not* challenged — that is the shipped default, because blocking it breaks many integrations. Enabling "Block application passwords for enforced roles" makes app-password auth fail for users in enforced roles, with per-account exemptions. XML-RPC username/password logins for enrolled users are always refused.
 
@@ -85,6 +86,10 @@ It returns 404 to logged-out visitors for front-end author archives, and 403 on 
 
 For REST API requests, yes by default: this is a deliberate, documented default because blocking app passwords breaks many site-management integrations. Enable "Block application passwords for enforced roles" (Settings → Google Security → Two-factor) to refuse app-password auth for users in enforced roles, optionally exempting specific accounts. XML-RPC password logins for enrolled users are always blocked.
 
+= Does two-factor apply to staging or cloned sites? =
+
+Enrolment is bound to the site that issued it: a secret enrolled on production is *foreign* on a clone, so it stops counting there — the user signs in with their password and re-enrols on that host (this closes the window where a code seen on a lower-trust staging box stays valid against production within its time-step). Two situations keep enforcing on staging anyway: enrolments that predate origin stamping are grandfathered, and re-enrolling on staging legitimately re-arms 2FA there by design. For a decisive "no second factor on this box", declare it non-production — set `WP_ENVIRONMENT_TYPE` to `staging`, `development`, or `local` in its `wp-config.php`, or list its hostname under Two-factor → Non-production 2FA bypass. A skipped enforcement is always logged and announced in wp-admin; the read-only `tests/manual/37-2fa-staging-bypass.php` script explains any host's exact state.
+
 = Does the plugin ever fail open? =
 
 Only in one deliberate case: when a verification call fails because of *your* reCAPTCHA/GCP configuration (bad key, wrong project, API disabled/quota), the visitor is allowed through so a credential typo never locks out your whole site — and you get an admin notice plus a `diagnose` report saying so. All token problems (invalid, expired, replayed, mismatched action/hostname) fail closed. `gswp_fail_open_on_config_error` turns even the config-error path into a hard failure.
@@ -104,6 +109,12 @@ By design: the loader is registered only where a protected form or token field i
 * **Cloudflare / QUIC.cloud published edge IP lists** — fetched only when the corresponding "trusted CDN" option is enabled.
 
 == Changelog ==
+
+= 2.35.0 =
+* Added: non-production 2FA bypass — hosts declared non-production (core `WP_ENVIRONMENT_TYPE` of staging/development/local, or operator-listed hostname patterns) skip the code challenge, the forced-enrolment redirect, and the application-password block; enrolments are kept intact, and a persistent admin notice plus a once-per-request log line run wherever the bypass is live. Patterns matching the current host are dropped unless explicitly confirmed in the same save, so the feature cannot be silently disarmed on production.
+* Fixed: the 2FA origin backfill no longer runs on declared non-production boxes — a staging clone that received a version bump first used to stamp itself as every legacy user's origin, permanently disarming the foreign-secret check on that clone (and fail-opening production if such a database was ever pushed onward).
+* Added: one warning per user when a stored secret reads as foreign, and a log line when the origin backfill runs; `get_settings` now reports `tfa_site_origin` and `tfa_bypass_active` so the settings screen badges exactly what enforcement sees.
+* Added: `tests/manual/37-2fa-staging-bypass.php` — read-only field diagnostic explaining whether and why the second factor is enforced on any host.
 
 = 2.34.0 =
 * Fixed: Gravity Forms Fraud Defense validation now runs at `gform_validation` priority 9, deterministically before any payment add-on, closing a load-order race that could strand an authorized payment after a rejection.
