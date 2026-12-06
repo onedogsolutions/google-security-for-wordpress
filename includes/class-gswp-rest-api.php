@@ -176,6 +176,13 @@ class GSWP_Rest_Api {
 			'tfa_enforced_roles'     => array_values( (array) get_option( 'gswp_2fa_enforced_roles', array() ) ),
 			'tfa_remember'           => get_option( 'gswp_2fa_remember', '1' ),
 			'tfa_env_binding'        => get_option( 'gswp_2fa_env_binding', '1' ),
+			'tfa_bypass_nonprod_env' => get_option( 'gswp_2fa_bypass_nonprod_env', '1' ),
+			'tfa_bypass_hosts'       => get_option( 'gswp_2fa_bypass_hosts', '' ),
+			// Computed here so the settings screen can badge exactly what the
+			// enforcement layer sees: this host's identity and whether any
+			// bypass rule matches it right now.
+			'tfa_site_origin'        => GSWP_Two_Factor::current_site_origin(),
+			'tfa_bypass_active'      => GSWP_Two_Factor::second_factor_bypassed() ? '1' : '0',
 			'tfa_grace_days'         => get_option( 'gswp_2fa_grace_days', '14' ),
 			'tfa_block_app_passwords' => get_option( 'gswp_2fa_block_app_passwords', '0' ),
 			'tfa_app_password_exempt_users' => get_option( 'gswp_2fa_app_password_exempt_users', '' ),
@@ -1254,6 +1261,58 @@ class GSWP_Rest_Api {
 		// staging clone carrying the production database).
 		if ( isset( $params['tfa_env_binding'] ) ) {
 			update_option( 'gswp_2fa_env_binding', $params['tfa_env_binding'] ? '1' : '0' );
+		}
+
+		// Two-factor: non-production bypass switch (WP_ENVIRONMENT_TYPE match).
+		if ( isset( $params['tfa_bypass_nonprod_env'] ) ) {
+			update_option( 'gswp_2fa_bypass_nonprod_env', $params['tfa_bypass_nonprod_env'] ? '1' : '0' );
+		}
+
+		// Two-factor: non-production host patterns. A pattern that matches
+		// THIS host would silently disarm the second factor wherever it's
+		// saved — including production — so it takes an explicit confirm flag
+		// in the same request; without it the matching patterns are dropped
+		// and the refusal is logged. The save is fail-closed by default.
+		if ( isset( $params['tfa_bypass_hosts'] ) ) {
+			$patterns  = GSWP_Two_Factor::sanitize_bypass_hosts( $params['tfa_bypass_hosts'] );
+			$confirmed = ! empty( $params['tfa_bypass_confirm_own_host'] );
+			$host      = GSWP_Two_Factor::current_site_origin();
+
+			if ( '' !== $patterns && '' !== $host ) {
+				$kept    = array();
+				$matching = array();
+				foreach ( explode( ',', $patterns ) as $pattern ) {
+					if ( fnmatch( $pattern, $host ) ) {
+						$matching[] = $pattern;
+					} else {
+						$kept[] = $pattern;
+					}
+				}
+				if ( $matching ) {
+					if ( ! $confirmed ) {
+						$patterns = implode( ',', $kept );
+						if ( class_exists( 'GSWP_Log' ) ) {
+							GSWP_Log::warning(
+								sprintf(
+									'2FA: refused to save non-production bypass pattern(s) "%s" because they match this host ("%s"). Re-save with the confirmation box ticked to make it real.',
+									implode( ',', $matching ),
+									$host
+								)
+							);
+						}
+					} elseif ( class_exists( 'GSWP_Log' ) ) {
+						GSWP_Log::warning(
+							sprintf(
+								'2FA: bypass pattern(s) "%s" match THIS host ("%s") and were saved with confirmation - if this is production, disable the non-production bypass now.',
+								implode( ',', $matching ),
+								$host
+							)
+						);
+					}
+				}
+			}
+
+			update_option( 'gswp_2fa_bypass_hosts', $patterns );
 		}
 
 		// Two-factor: block application passwords for users in enforced roles.

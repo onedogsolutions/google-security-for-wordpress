@@ -1,4 +1,4 @@
-import { __ } from '@wordpress/i18n';
+import { __, sprintf } from '@wordpress/i18n';
 
 export default function TwoFactorNotice( {
 	profileUrl,
@@ -19,6 +19,28 @@ export default function TwoFactorNotice( {
 			? true
 			: settings.tfa_env_binding === '1' ||
 			  settings.tfa_env_binding === true;
+
+	const bypassEnvEnabled =
+		settings.tfa_bypass_nonprod_env === undefined
+			? true
+			: settings.tfa_bypass_nonprod_env === '1' ||
+			  settings.tfa_bypass_nonprod_env === true;
+
+	const bypassHosts =
+		settings.tfa_bypass_hosts === undefined
+			? ''
+			: settings.tfa_bypass_hosts;
+
+	const bypassActive =
+		settings.tfa_bypass_active === '1' ||
+		settings.tfa_bypass_active === true;
+
+	const confirmOwnHost =
+		settings.tfa_bypass_confirm_own_host === '1' ||
+		settings.tfa_bypass_confirm_own_host === true;
+
+	const siteOrigin =
+		settings.tfa_site_origin === undefined ? '' : settings.tfa_site_origin;
 
 	const graceDays =
 		settings.tfa_grace_days === undefined ? '14' : settings.tfa_grace_days;
@@ -400,6 +422,139 @@ export default function TwoFactorNotice( {
 								/>
 							</button>
 						</div>
+					</div>
+				) }
+
+				{ /* Non-production bypass */ }
+				{ isEnabled && (
+					<div className="mt-6 border-t border-gray-100 pt-6 animate-fadeIn">
+						<div className="flex items-start justify-between gap-x-6">
+							<div className="flex-1">
+								<h3 className="text-sm font-semibold text-gray-900">
+									{ __(
+										'Non-production 2FA bypass',
+										'google-security-for-wordpress'
+									) }
+								</h3>
+								<p className="mt-1 text-sm text-gray-500">
+									{ __(
+										'Staging and local boxes cloned from production should not enforce the production second factor. When this host is declared non-production — core’s WP_ENVIRONMENT_TYPE set to staging, development, or local in wp-config, or its hostname matching a pattern below — the code challenge, the forced-enrolment redirect, and the application-password block are all skipped on it. Enrolments stay untouched, these settings travel inside cloned databases so every fresh clone self-disables by hostname, and production keeps enforcing unless its own host is listed. The password check and every bot-protection layer still apply on bypassed hosts.',
+										'google-security-for-wordpress'
+									) }
+								</p>
+							</div>
+							<div className="flex items-center gap-x-3 pt-0.5">
+								<span className="text-sm text-gray-600">
+									{ bypassEnvEnabled
+										? __(
+												'Enabled',
+												'google-security-for-wordpress'
+										  )
+										: __(
+												'Disabled',
+												'google-security-for-wordpress'
+										  ) }
+								</span>
+								<button
+									type="button"
+									aria-pressed={ bypassEnvEnabled }
+									className={ `relative inline-flex h-6 w-11 flex-shrink-0 cursor-pointer rounded-full border-2 border-transparent transition-colors duration-200 ease-in-out focus:outline-none focus:ring-2 focus:ring-indigo-600 focus:ring-offset-2 ${
+										bypassEnvEnabled
+											? 'bg-indigo-600'
+											: 'bg-gray-200'
+									}` }
+									onClick={ () =>
+										onChange(
+											'tfa_bypass_nonprod_env',
+											bypassEnvEnabled ? '0' : '1'
+										)
+									}
+								>
+									<span
+										aria-hidden="true"
+										className={ `pointer-events-none inline-block h-5 w-5 transform rounded-full bg-white shadow ring-0 transition duration-200 ease-in-out ${
+											bypassEnvEnabled
+												? 'translate-x-5'
+												: 'translate-x-0'
+										}` }
+									/>
+								</button>
+							</div>
+						</div>
+
+						<div className="mt-4">
+							<label
+								htmlFor="gswp-2fa-bypass-hosts"
+								className="block text-sm font-medium text-gray-900"
+							>
+								{ __(
+									'Non-production host patterns',
+									'google-security-for-wordpress'
+								) }
+							</label>
+							<input
+								type="text"
+								id="gswp-2fa-bypass-hosts"
+								value={ bypassHosts }
+								onChange={ ( e ) =>
+									onChange(
+										'tfa_bypass_hosts',
+										e.target.value
+									)
+								}
+								placeholder="staging.example.com, *.staging.example.com"
+								className="mt-2 block w-full rounded-md border-0 py-1.5 text-gray-900 shadow-sm ring-1 ring-inset ring-gray-300 focus:ring-2 focus:ring-inset focus:ring-indigo-600 sm:text-sm"
+							/>
+							<p className="mt-2 text-sm text-gray-500">
+								{ __(
+									'Comma-separated; * wildcards allowed; www. is ignored and a bare * is refused. Patterns are matched against the same host identity 2FA secrets are bound to (from the site URL). List only throwaway hosts: a host that matches here has NO second factor.',
+									'google-security-for-wordpress'
+								) }
+							</p>
+							{ bypassHosts !== '' && (
+								// eslint-disable-next-line jsx-a11y/label-has-associated-control -- the label wraps the checkbox and its text, but the rule cannot resolve the wrapped input.
+								<label className="mt-3 flex items-center gap-x-2 text-sm text-gray-700">
+									<input
+										type="checkbox"
+										checked={ confirmOwnHost }
+										onChange={ ( e ) =>
+											onChange(
+												'tfa_bypass_confirm_own_host',
+												e.target.checked ? '1' : '0'
+											)
+										}
+										className="h-4 w-4 rounded border-gray-300 text-indigo-600 focus:ring-indigo-600"
+									/>
+									{ sprintf(
+										/* translators: %s: current host name. */
+										__(
+											'Allow patterns that match this host (currently “%s”); without this, matching patterns are dropped at save time. Applies to this save only.',
+											'google-security-for-wordpress'
+										),
+										siteOrigin
+									) }
+								</label>
+							) }
+						</div>
+
+						{ bypassActive && (
+							<div className="mt-4 rounded-md bg-amber-50 border border-amber-200 p-4 text-sm leading-6 text-amber-800">
+								<strong>
+									{ __(
+										'Bypass ACTIVE on this host.',
+										'google-security-for-wordpress'
+									) }
+								</strong>{ ' ' }
+								{ sprintf(
+									/* translators: %s: current host name. */
+									__(
+										'Second factor is being skipped here right now (host “%s”). Enrolled users sign in with their password alone until this host stops matching. If this is production, turn the bypass off immediately.',
+										'google-security-for-wordpress'
+									),
+									siteOrigin
+								) }
+							</div>
+						) }
 					</div>
 				) }
 

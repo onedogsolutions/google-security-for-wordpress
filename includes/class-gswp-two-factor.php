@@ -68,6 +68,10 @@ class GSWP_Two_Factor {
 	/** Maximum remembered browsers kept per user. */
 	const TRUSTED_MAX = 10;
 
+	/** Whether the non-production bypass has already been logged this
+	 * request, so one deliberate posture never fills the log. */
+	private static $bypass_logged = false;
+
 	/**
 	 * Constructor. Registers hooks only when the feature is enabled.
 	 */
@@ -107,6 +111,10 @@ class GSWP_Two_Factor {
 
 		// Role-based enforcement.
 		add_action( 'admin_init', array( $this, 'maybe_enforce_setup' ) );
+
+		// A security posture this consequential is never invisible: while
+		// the non-production bypass matches this host, every admin sees why.
+		add_action( 'admin_notices', array( $this, 'maybe_render_bypass_notice' ) );
 
 		// Revoke remembered browsers when the password is reset, so a stolen or
 		// shared credential cannot ride an old trusted-device cookie.
@@ -187,6 +195,14 @@ class GSWP_Two_Factor {
 			return $available;
 		}
 
+		// With the second factor intentionally off on this host, blocking
+		// application passwords would protect nothing — it would only break
+		// the staging tooling it exists beside. Stays blocked everywhere the
+		// challenge is live.
+		if ( self::second_factor_bypassed() ) {
+			return $available;
+		}
+
 		if ( self::is_app_password_exempt( $user ) ) {
 			return $available;
 		}
@@ -223,6 +239,14 @@ class GSWP_Two_Factor {
 	 */
 	public function maybe_enforce_setup() {
 		if ( wp_doing_ajax() || ( defined( 'DOING_CRON' ) && DOING_CRON ) ) {
+			return;
+		}
+
+		// A host with the non-production bypass never nags for enrolment:
+		// the challenge itself is skipped there, so a forced-setup redirect
+		// would lock the admin for no security benefit, and the grace clock
+		// must not be stamped on throwaway clones.
+		if ( self::second_factor_bypassed() ) {
 			return;
 		}
 
@@ -351,6 +375,27 @@ class GSWP_Two_Factor {
 	}
 
 	/**
+	 * Persistent admin notice while the non-production bypass is active.
+	 */
+	public function maybe_render_bypass_notice() {
+		if ( ! self::second_factor_bypassed() || ! current_user_can( 'manage_options' ) ) {
+			return;
+		}
+		echo '<div class="notice notice-warning"><p><strong>'
+			. esc_html__( 'Two-factor enforcement is bypassed on this host.', 'google-security-for-wordpress' )
+			. '</strong> '
+			. esc_html(
+				sprintf(
+					/* translators: 1: current host, 2: matching rule. */
+					__( 'The non-production policy matched host "%1$s" (rule: %2$s). Enrolled users sign in here with their password alone; enrolment data is untouched and enforcement resumes on any host that does not match. Adjust this under the Two-Factor section of this plugin\'s settings.', 'google-security-for-wordpress' ),
+					self::current_site_origin(),
+					self::bypass_reason()
+				)
+			)
+			. '</p></div>';
+	}
+
+	/**
 	 * Whether the two-factor feature is enabled site-wide.
 	 *
 	 * @return bool
@@ -380,7 +425,12 @@ class GSWP_Two_Factor {
 			return false;
 		}
 
-		return ! self::secret_is_foreign( $user_id );
+		if ( self::secret_is_foreign( $user_id ) ) {
+			self::log_foreign_once( $user_id );
+			return false;
+		}
+
+		return true;
 	}
 
 	/**
@@ -392,6 +442,164 @@ class GSWP_Two_Factor {
 	 */
 	public static function env_binding_enabled() {
 		return self::is_feature_enabled() && '1' === get_option( 'gswp_2fa_env_binding', '1' );
+	}
+
+	/**
+	 * Whether the second factor is intentionally bypassed on this host.
+	 *
+	 * Clone detection (`secret_is_foreign()`) answers "was this secret
+	 * enrolled elsewhere?" — which says nothing about a box that enrolls
+	 * its own users, carries unstamped legacy enrolments, or whose options
+	 * were never rewritten off the production host. This is the explicit
+	 * operator-side answer to "this host is not production; drop the second
+	 * factor here": core's non-production `WP_ENVIRONMENT_TYPE` (set
+	 * deliberately in wp-config on staging boxes) or a host pattern the
+	 * operator listed. The bypass only suppresses enforcement — enrolment
+	 * data is never touched — and fires only when the current host itself
+	 * matches, so the settings travel safely inside a cloned production
+	 * database and every fresh clone self-disables by hostname.
+	 *
+	 * @return bool
+	 */
+	public static function second_factor_bypassed() {
+		return '' !== self::bypass_reason();
+	}
+
+	/**
+	 * Why the bypass fires here, or '' when it does not.
+	 *
+	 * Cached per request. Returns 'environment:<type>' or 'host:<pattern>'.
+	 * An unset environment type (core's default is 'production') and an
+	 * empty pattern list both mean "no bypass" — production posture is the
+	 * default for every signal, and each signal must be opted into.
+	 *
+	 * @return string
+	 */
+	public static function bypass_reason() {
+		static $reason = null;
+		if ( null !== $reason ) {
+			return $reason;
+		}
+		$reason = '';
+
+		if ( ! self::is_feature_enabled() ) {
+			return $reason;
+		}
+
+		if ( '1' === get_option( 'gswp_2fa_bypass_nonprod_env', '1' ) && function_exists( 'wp_get_environment_type' ) ) {
+			$env = wp_get_environment_type();
+			if ( in_array( $env, array( 'development', 'staging', 'local' ), true ) ) {
+				$reason = 'environment:' . $env;
+				return $reason;
+			}
+		}
+
+		$patterns = self::bypass_host_patterns();
+		if ( ! empty( $patterns ) ) {
+			$host = self::current_site_origin();
+			if ( '' !== $host ) {
+				foreach ( $patterns as $pattern ) {
+					if ( fnmatch( $pattern, $host ) ) {
+						$reason = 'host:' . $pattern;
+						return $reason;
+					}
+				}
+			}
+		}
+
+		return $reason;
+	}
+
+	/**
+	 * The stored non-production host patterns.
+	 *
+	 * Values are normalized at save time by `sanitize_bypass_hosts()`.
+	 *
+	 * @return array List of lowercase fnmatch patterns (may be empty).
+	 */
+	public static function bypass_host_patterns() {
+		$stored = (string) get_option( 'gswp_2fa_bypass_hosts', '' );
+		if ( '' === trim( $stored ) ) {
+			return array();
+		}
+
+		return array_values( array_filter( array_map( 'trim', explode( ',', $stored ) ) ) );
+	}
+
+	/**
+	 * Normalize a pasted host list into the stored canonical form.
+	 *
+	 * Accepts commas/spaces/newlines, tolerates full URLs, lowercases,
+	 * drops a leading "www." (the site-origin identity ignores it), keeps
+	 * only characters a host pattern can legitimately contain, and refuses
+	 * the bare wildcards ('*', '*.*', 'www.*') that would match the
+	 * production host too.
+	 *
+	 * @param mixed $raw Raw list from the settings UI.
+	 * @return string Comma-separated canonical patterns.
+	 */
+	public static function sanitize_bypass_hosts( $raw ) {
+		$patterns = array();
+		foreach ( preg_split( '/[\s,]+/', strtolower( (string) $raw ) ) as $pattern ) {
+			if ( '' === $pattern ) {
+				continue;
+			}
+			$host = wp_parse_url( $pattern, PHP_URL_HOST );
+			if ( $host ) {
+				$pattern = $host;
+			}
+			$pattern = preg_replace( '/[^a-z0-9.\-*_]/', '', $pattern );
+			if ( 0 === strpos( $pattern, 'www.' ) ) {
+				$pattern = substr( $pattern, 4 );
+			}
+			if ( '' === $pattern || '*' === $pattern || '*.*' === $pattern ) {
+				continue;
+			}
+			$patterns[] = $pattern;
+		}
+
+		return implode( ',', array_unique( $patterns ) );
+	}
+
+	/**
+	 * Log the bypass once per request, naming the host and the rule that
+	 * fired. Silence is what made the clone detection undiagnosable on live
+	 * boxes; this decision never goes unnoticed again.
+	 */
+	private static function log_bypass_once() {
+		if ( self::$bypass_logged || ! class_exists( 'GSWP_Log' ) ) {
+			return;
+		}
+		self::$bypass_logged = true;
+		GSWP_Log::warning(
+			sprintf(
+				'2FA: second factor bypassed on host "%s" (rule: %s) - enrolled users sign in here with their password alone by policy. If this is not a non-production box, clear the non-production bypass settings immediately.',
+				self::current_site_origin(),
+				self::bypass_reason()
+			)
+		);
+	}
+
+	/**
+	 * Note once per user per request that a stored secret reads as foreign,
+	 * so "why is 2FA not asking on this clone?" is answerable from the log.
+	 *
+	 * @param int $user_id User ID.
+	 */
+	private static function log_foreign_once( $user_id ) {
+		static $logged = array();
+		if ( isset( $logged[ $user_id ] ) || ! class_exists( 'GSWP_Log' ) ) {
+			return;
+		}
+		$logged[ $user_id ] = true;
+		GSWP_Log::warning(
+			sprintf(
+				'2FA: the secret for user %d was enrolled on "%s", not this site ("%s") - treated as unenrolled here (cloned or moved database). The user signs in with their password and must re-enrol to re-arm the second factor on this host.',
+				(int) $user_id,
+				(string) get_user_meta( $user_id, self::META_ORIGIN, true ),
+				self::current_site_origin()
+			)
+		);
 	}
 
 	/**
@@ -464,6 +672,15 @@ class GSWP_Two_Factor {
 	 */
 	public function enforce_second_factor( $user, $username, $password ) {
 		if ( ! ( $user instanceof WP_User ) || ! self::user_has_2fa( $user->ID ) ) {
+			return $user;
+		}
+
+		// Non-production bypass: on a host the operator declared staging or
+		// local, enrolled users sign in with their password alone — no
+		// pending challenge is armed and no Account Defender 2FA annotation
+		// is written, because there is no challenge to annotate.
+		if ( self::second_factor_bypassed() ) {
+			self::log_bypass_once();
 			return $user;
 		}
 
@@ -577,7 +794,7 @@ class GSWP_Two_Factor {
 			return $user;
 		}
 
-		if ( defined( 'XMLRPC_REQUEST' ) && XMLRPC_REQUEST && self::user_has_2fa( $user->ID ) ) {
+		if ( defined( 'XMLRPC_REQUEST' ) && XMLRPC_REQUEST && self::user_has_2fa( $user->ID ) && ! self::second_factor_bypassed() ) {
 			return new WP_Error(
 				'gswp_2fa_required',
 				__( 'Two-factor authentication is required for this account. XML-RPC login is disabled.', 'google-security-for-wordpress' )
