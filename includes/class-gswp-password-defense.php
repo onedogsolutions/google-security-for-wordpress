@@ -27,7 +27,7 @@ if ( ! defined( 'ABSPATH' ) ) {
 class GSWP_Password_Defense {
 
 	/** Constant salt appended to the canonicalized username before hashing. */
-	const USERNAME_SALT_HEX = 'C494A395F8C0E23EA92304787022C7218565499B3E921186C211A01223C454AFA';
+	const USERNAME_SALT_HEX = 'C494A395F8C0E23EA92304787022C7218565499B3E921186C211A01223C454AF';
 
 	/** Constant salt appended to the raw username before scrypt-hashing the pair. */
 	const PASSWORD_SALT_HEX = '30762AD23F7BA19BF8E342FCA1A78D06E66BE4DBB84F8153C503C8DBBDDEA520';
