@@ -4,7 +4,7 @@ Tags: security, recaptcha, captcha, spam, two-factor, 2fa, login, woocommerce
 Requires at least: 5.8
 Tested up to: 7.1
 Requires PHP: 7.4
-Stable tag: 2.35.0
+Stable tag: 2.35.1
 License: GPLv2 or later
 License URI: https://www.gnu.org/licenses/gpl-2.0.html
 
@@ -109,6 +109,9 @@ By design: the loader is registered only where a protected form or token field i
 * **Cloudflare / QUIC.cloud published edge IP lists** — fetched only when the corresponding "trusted CDN" option is enabled.
 
 == Changelog ==
+
+= 2.35.1 =
+* Fixed: the Password Defense username lookup-hash salt constant held 65 hex characters, so `hex2bin()` warned on every credential check and returned `false` — the k-anonymity prefix was computed with an empty salt and the site's PHP log filled with warnings. The constant is now the intended 64 characters (32 bytes). The prefix is computed per request and stored nowhere, so no migration or re-check is needed.
 
 = 2.35.0 =
 * Added: non-production 2FA bypass — hosts declared non-production (core `WP_ENVIRONMENT_TYPE` of staging/development/local, or operator-listed hostname patterns) skip the code challenge, the forced-enrolment redirect, and the application-password block; enrolments are kept intact, and a persistent admin notice plus a once-per-request log line run wherever the bypass is live. Patterns matching the current host are dropped unless explicitly confirmed in the same save, so the feature cannot be silently disarmed on production.
