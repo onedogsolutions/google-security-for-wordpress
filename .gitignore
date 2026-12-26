@@ -13,7 +13,6 @@ wp-config-local.php
 
 # Build Outputs & Cache Directories
 build/
-dist/
 .eslintcache
 .parcel-cache
 .cache/
@@ -46,6 +45,7 @@ project.fragment.lock.json
 *.zip
 *.tar.gz
 *.tgz
+!dist/*.zip
 
 # Logs and Caches
 npm-debug.log*
