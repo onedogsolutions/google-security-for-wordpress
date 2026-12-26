@@ -19,6 +19,9 @@ dist/
 .cache/
 .npm/
 
+# Test Files
+tests/
+
 # OS-Specific Files
 .DS_Store
 .DS_Store?
@@ -52,3 +55,4 @@ pnpm-debug.log*
 
 # Agentic development environment
 .gemini/
+.claude/
