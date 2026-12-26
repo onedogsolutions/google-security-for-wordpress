@@ -13,6 +13,7 @@ postcss.config.js
 package.json
 package-lock.json
 STATE.md
+README.md
 PLAN-*.md
 AUDIT-*.md
 AUDIT_*.md
