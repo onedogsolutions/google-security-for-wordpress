@@ -108,6 +108,14 @@ By design: the loader is registered only where a protected form or token field i
 
 ## 📝 Changelog
 
+### 2.35.2
+
+* Security: fixed the 2FA OpenSSL fallback — `openssl_encrypt()` and `openssl_decrypt()` had their data and cipher arguments swapped, so hosts without Sodium silently stored TOTP secrets in plaintext. Secrets now encrypt and decrypt through AES-256-GCM correctly; existing plaintext secrets migrate lazily on the next successful verification.
+* Security: closed a user-enumeration bypass — the REST users guard matched `/wp/v2/users` case-sensitively while WordPress matches routes case-insensitively, so mixed-case requests got past the block.
+* Security: added cross-token 2FA brute-force throttling — 10 failed verification attempts per user or client IP trigger a 15-minute cooldown, and the per-challenge attempt is now counted before verification, narrowing the concurrent-submission race.
+* Security: classic reCAPTCHA v3 `siteverify` responses are now checked against the expected action, so a token minted for a lower-risk action cannot be replayed against login or checkout.
+* Security: disabling your own two-factor authentication now requires entering a valid current authenticator or backup code, preventing a hijacked session from removing 2FA alone.
+
 ### 2.35.1
 
 * Fixed: the Password Defense username lookup-hash salt constant held 65 hex characters, so `hex2bin()` warned on every credential check and returned `false` — the k-anonymity prefix was computed with an empty salt and the site's PHP log filled with warnings. The constant is now the intended 64 characters (32 bytes). The prefix is computed per request and stored nowhere, so no migration or re-check is needed.

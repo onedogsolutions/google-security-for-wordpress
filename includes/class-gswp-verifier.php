@@ -405,7 +405,7 @@ class GSWP_Verifier {
 
 		$result = 'enterprise' === $key_type
 			? $this->assess_enterprise_token( $token, $expected_action, $event_extra )
-			: $this->verify_classic_token( $token );
+			: $this->verify_classic_token( $token, $expected_action );
 
 		if ( true !== $result && ! is_wp_error( $result ) ) {
 			// Score returned: check it against the configured threshold.
@@ -635,7 +635,7 @@ class GSWP_Verifier {
 	 * @param string $token Submitted reCAPTCHA token.
 	 * @return float|true|WP_Error Score on success, true to skip scoring, WP_Error on failure.
 	 */
-	private function verify_classic_token( $token ) {
+	private function verify_classic_token( $token, $expected_action = '' ) {
 		$secret_key = get_option( 'gswp_secret_key', '' );
 
 		$response = wp_remote_post(
@@ -729,6 +729,31 @@ class GSWP_Verifier {
 
 			return new WP_Error(
 				'recaptcha_failed',
+				__( '<strong>Error:</strong> We could not verify this submission. Please refresh the page and try again.', 'google-security-for-wordpress' )
+			);
+		}
+
+		// Classic v3 siteverify reports the action the token was minted with.
+		// Bind it to the expected action so a token obtained for a low-risk
+		// action cannot be replayed against login/checkout. Mirrors the
+		// Enterprise action check: only a present, differing label rejects.
+		$token_action = isset( $data['action'] ) ? (string) $data['action'] : '';
+		if ( '' !== $token_action ) {
+			$this->last_token_action = $token_action;
+		}
+		$accepted_actions = array_values( array_filter( (array) $expected_action ) );
+		if ( '' !== $token_action && ! empty( $accepted_actions ) && ! in_array( $token_action, $accepted_actions, true ) ) {
+			$this->last_score = isset( $data['score'] ) ? floatval( $data['score'] ) : 0.0;
+
+			$this->log_rejection(
+				'token action does not match',
+				$expected_action,
+				'Classic siteverify token is valid for this site key but carries a different action name.',
+				true
+			);
+
+			return new WP_Error(
+				'recaptcha_action_mismatch',
 				__( '<strong>Error:</strong> We could not verify this submission. Please refresh the page and try again.', 'google-security-for-wordpress' )
 			);
 		}

@@ -46,6 +46,15 @@ class GSWP_Two_Factor {
 	/** Transient key prefix storing the pending login behind that token. */
 	const PENDING_PREFIX = 'gswp_2fa_pending_';
 
+	/** Transient key prefix storing failed verification attempts per user/IP. */
+	const FAILED_PREFIX = 'gswp_2fa_failed_';
+
+	/** Maximum failed verification attempts before a temporary throttle. */
+	const FAILED_MAX = 10;
+
+	/** How long a failed-attempt throttle lasts. */
+	const FAILED_TTL = 900;
+
 	/** How long an unfinished challenge stays valid. */
 	const PENDING_TTL = 300; // 5 * MINUTE_IN_SECONDS.
 
@@ -750,14 +759,27 @@ class GSWP_Two_Factor {
 			wp_send_json_error( __( 'Too many attempts. Please sign in again.', 'google-security-for-wordpress' ) );
 		}
 
+		// Cross-token throttle: re-submitting the password mints a fresh pending
+		// login, so the per-token attempt cap alone cannot bound guesses against
+		// an account. Refuse further guesses until the cooldown expires.
+		if ( $this->is_throttled( $user->ID ) ) {
+			$this->clear_pending_login();
+			wp_send_json_error( __( 'Too many failed verification attempts. Please try again later.', 'google-security-for-wordpress' ) );
+		}
+
 		$assessment_name = isset( $pending['assessment_name'] ) ? (string) $pending['assessment_name'] : '';
 
 		$code = isset( $_POST['code'] ) ? sanitize_text_field( wp_unslash( $_POST['code'] ) ) : ''; // phpcs:ignore WordPress.Security.NonceVerification.Missing
+		// Count the attempt before checking the code so concurrent submissions
+		// cannot all observe the same pre-increment attempts value.
+		$this->bump_pending_attempts( $pending );
 		if ( ! $this->verify_user_code( $user->ID, $code ) ) {
-			$this->bump_pending_attempts( $pending );
+			$this->record_failed_attempt( $user->ID );
 			$this->annotate_2fa( $assessment_name, '', array( 'FAILED_TWO_FACTOR' ) );
 			wp_send_json_error( __( 'Invalid verification code. Please try again.', 'google-security-for-wordpress' ) );
 		}
+
+		$this->clear_failed_attempts( $user->ID );
 
 		// Second factor verified: a strong legitimacy signal for Account Defender.
 		$this->annotate_2fa( $assessment_name, 'LEGITIMATE', array( 'PASSED_TWO_FACTOR' ) );
@@ -929,7 +951,7 @@ class GSWP_Two_Factor {
 		}
 		if ( function_exists( 'openssl_encrypt' ) ) {
 			$canary_tag = '';
-			$canary     = @openssl_encrypt( 'aes-256-gcm', 'canary', str_repeat( 'k', 32 ), OPENSSL_RAW_DATA, str_repeat( 'i', 12 ), $canary_tag );
+			$canary     = @openssl_encrypt( 'canary', 'aes-256-gcm', str_repeat( 'k', 32 ), OPENSSL_RAW_DATA, str_repeat( 'i', 12 ), $canary_tag );
 			$engine     = ( false !== $canary ) ? 'openssl' : '';
 			return $engine;
 		}
@@ -981,7 +1003,7 @@ class GSWP_Two_Factor {
 		if ( 'openssl' === $engine ) {
 			$iv     = random_bytes( 12 );
 			$tag    = '';
-			$cipher = openssl_encrypt( 'aes-256-gcm', $plain, self::secret_key(), OPENSSL_RAW_DATA, $iv, $tag );
+			$cipher = openssl_encrypt( $plain, 'aes-256-gcm', self::secret_key(), OPENSSL_RAW_DATA, $iv, $tag );
 			if ( false === $cipher || '' === $tag ) {
 				// Keep the previous behaviour rather than writing a corrupt value.
 				return $plain;
@@ -1034,7 +1056,7 @@ class GSWP_Two_Factor {
 			$iv     = substr( $raw, 0, 12 );
 			$tag    = substr( $raw, 12, 16 );
 			$cipher = substr( $raw, 28 );
-			$plain  = openssl_decrypt( 'aes-256-gcm', $cipher, self::secret_key(), OPENSSL_RAW_DATA, $iv, $tag );
+			$plain  = openssl_decrypt( $cipher, 'aes-256-gcm', self::secret_key(), OPENSSL_RAW_DATA, $iv, $tag );
 			return false === $plain ? '' : $plain;
 		}
 
@@ -1274,6 +1296,65 @@ class GSWP_Two_Factor {
 		}
 		$pending['attempts'] = isset( $pending['attempts'] ) ? (int) $pending['attempts'] + 1 : 1;
 		set_transient( self::PENDING_PREFIX . $token, $pending, self::PENDING_TTL );
+	}
+
+	/**
+	 * Transient key for failed 2FA attempts from the current client address.
+	 *
+	 * Uses the plugin's trusted-proxy-aware IP resolver when available so a
+	 * spoofed forwarding header cannot pick a fresh throttle bucket at will.
+	 *
+	 * @return string Transient key, or '' when no address is known.
+	 */
+	private function failed_ip_key() {
+		$ip = class_exists( 'GSWP_Client_IP' )
+			? GSWP_Client_IP::get()
+			: ( isset( $_SERVER['REMOTE_ADDR'] ) ? sanitize_text_field( wp_unslash( $_SERVER['REMOTE_ADDR'] ) ) : '' );
+
+		return '' !== $ip ? self::FAILED_PREFIX . 'ip_' . md5( $ip ) : '';
+	}
+
+	/**
+	 * Whether failed verification attempts have reached the throttle.
+	 *
+	 * @param int $user_id User whose second factor is being guessed.
+	 * @return bool True when further guesses should be refused for now.
+	 */
+	private function is_throttled( $user_id ) {
+		if ( (int) get_transient( self::FAILED_PREFIX . (int) $user_id ) >= self::FAILED_MAX ) {
+			return true;
+		}
+
+		$ip_key = $this->failed_ip_key();
+
+		return '' !== $ip_key && (int) get_transient( $ip_key ) >= self::FAILED_MAX;
+	}
+
+	/**
+	 * Record one failed second-factor verification attempt.
+	 *
+	 * @param int $user_id User whose second factor failed.
+	 */
+	private function record_failed_attempt( $user_id ) {
+		$user_key = self::FAILED_PREFIX . (int) $user_id;
+		set_transient( $user_key, (int) get_transient( $user_key ) + 1, self::FAILED_TTL );
+
+		$ip_key = $this->failed_ip_key();
+		if ( '' !== $ip_key ) {
+			set_transient( $ip_key, (int) get_transient( $ip_key ) + 1, self::FAILED_TTL );
+		}
+	}
+
+	/**
+	 * Clear the account's failed-attempt counter after a verified code.
+	 *
+	 * The address-scoped counter is left to expire on its own so one valid
+	 * account cannot be used to reset a shared-IP guessing meter.
+	 *
+	 * @param int $user_id User who verified successfully.
+	 */
+	private function clear_failed_attempts( $user_id ) {
+		delete_transient( self::FAILED_PREFIX . (int) $user_id );
 	}
 
 	/**
@@ -1772,6 +1853,11 @@ JS;
 				<?php endif; ?>
 				<p><label><input type="checkbox" name="gswp_2fa_regen" value="1" /> <?php esc_html_e( 'Generate a new set of backup codes', 'google-security-for-wordpress' ); ?></label></p>
 				<p><label><input type="checkbox" name="gswp_2fa_disable" value="1" /> <?php esc_html_e( 'Disable two-factor authentication', 'google-security-for-wordpress' ); ?></label></p>
+				<p>
+					<label for="gswp_2fa_disable_code"><?php esc_html_e( 'Confirmation code', 'google-security-for-wordpress' ); ?></label>
+					<input type="text" name="gswp_2fa_disable_code" id="gswp_2fa_disable_code" class="regular-text" inputmode="numeric" autocomplete="off" />
+				</p>
+				<p class="description"><?php esc_html_e( 'Enter a current authenticator code or a backup code to disable two-factor authentication.', 'google-security-for-wordpress' ); ?></p>
 			</td>
 		</tr>
 		<?php
@@ -1881,6 +1967,17 @@ JS;
 
 		// Disable own 2FA.
 		if ( ! empty( $_POST['gswp_2fa_disable'] ) ) {
+			// Re-prove possession of the second factor before removing it, so a
+			// hijacked session alone cannot disable 2FA on the account.
+			$disable_code = isset( $_POST['gswp_2fa_disable_code'] ) ? sanitize_text_field( wp_unslash( $_POST['gswp_2fa_disable_code'] ) ) : '';
+			if ( '' === $disable_code || ! $this->verify_user_code( $user_id, $disable_code ) ) {
+				set_transient(
+					'gswp_2fa_error_' . $user_id,
+					__( 'Enter a valid authenticator code or backup code to disable two-factor authentication.', 'google-security-for-wordpress' ),
+					MINUTE_IN_SECONDS
+				);
+				return;
+			}
 			$this->disable_for_user( $user_id );
 			$this->note_account_defender_2fa( 'disabled' );
 			return;

@@ -247,7 +247,7 @@ class GSWP_Hardening {
 			return $result;
 		}
 
-		if ( ! preg_match( '#^/wp/v2/users(/\d+)?$#', $request->get_route() ) ) {
+		if ( ! preg_match( '#^/wp/v2/users(/\d+)?$#i', $request->get_route() ) ) {
 			return $result;
 		}
 
